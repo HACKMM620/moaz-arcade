@@ -12,6 +12,15 @@
 </head>
 <body>
 <div id="root"></div>
+<script>
+window.instinctFile = Object.freeze({
+  initialRoute: decodeURIComponent(location.hash.slice(1) || '/'),
+  route: function () {},
+  asset: function (value) { return new URL(String(value), location.href).href; },
+  request: function () { return Promise.resolve({ status: 'unavailable' }); },
+  live: Object.freeze({ subscribe: function () { return function () {}; }, hold: function () {}, reveal: function () {} })
+});
+</script>
 <script src="main.js" defer></script>
 </body>
 </html>
