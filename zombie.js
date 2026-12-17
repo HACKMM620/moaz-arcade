@@ -1292,7 +1292,7 @@
     var ang = 0, found = false;
     for (var a = 0; a < 24 && !found; a++) {
       var test = a * Math.PI / 12;
-      var tx = c.x - Math.cos(test) * 1.35, ty = c.y - Math.sin(test) * 1.35;
+      var tx = c.x - Math.cos(test) * 1.5, ty = c.y - Math.sin(test) * 1.5;
       if (!solid(tx | 0, ty | 0) && !solid((tx + Math.cos(test) * 0.4) | 0, (ty + Math.sin(test) * 0.4) | 0)) {
         p.x = tx; p.y = ty; ang = test; found = true;
       }
@@ -1301,8 +1301,8 @@
     p.pitch = 0;
     G.zombies.length = 0;
     for (var i = 0; i < 3; i++) {
-      var sx = c.x + Math.cos(ang) * 3.6 + Math.cos(ang + Math.PI / 2) * (i - 1) * 1.2;
-      var sy = c.y + Math.sin(ang) * 3.6 + Math.sin(ang + Math.PI / 2) * (i - 1) * 1.2;
+      var sx = c.x + Math.cos(ang) * 8 + Math.cos(ang + Math.PI / 2) * (i - 1) * 2.2;
+      var sy = c.y + Math.sin(ang) * 8 + Math.sin(ang + Math.PI / 2) * (i - 1) * 2.2;
       if (!solid(sx | 0, sy | 0)) spawnZombie(i === 1 ? "runner" : "walker", { x: sx, y: sy });
     }
     if (open) { openCrate(c); step(0.05); }
