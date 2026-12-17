@@ -15,6 +15,10 @@
   var endLine = document.getElementById("endLine");
   var capsTop = document.getElementById("capsTop");
   var capsBot = document.getElementById("capsBot");
+  var modeModal = document.getElementById("modeModal");
+  var modeTag = document.getElementById("modeTag");
+  var flipBtn = document.getElementById("flipBtn");
+  var autoFlipBtn = document.getElementById("autoFlipBtn");
 
   var GLYPH = { K: "\u265A", Q: "\u265B", R: "\u265C", B: "\u265D", N: "\u265E", P: "\u265F" };
   var AR = { w: "الأبيض", b: "الأسود", Q: "وزير", R: "رخ", B: "فيل", N: "حصان" };
@@ -29,7 +33,13 @@
   var moveNo = 1;
   var logItems = [];
 
-  var cam = { az: 0, el: 1.12, taz: 0, tel: 1.12 };
+  var cam = { az: 0, el: 0.74, taz: 0, tel: 0.74 };
+  var anim = null;
+  var dirty = true;
+  var mode = { kind: "pvp", level: 2 };
+  var thinking = false;
+  var autoFlip = false;
+  var started = false;
   var view = { eye: [0, 0, 0], fwd: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], focal: 600, cx: 0, cy: 0 };
   var quads = [];
   var W = 360, H = 480, dpr = 1;
@@ -54,18 +64,19 @@
     var right = norm(cross(fwd, [0, 1, 0]));
     var up = cross(right, fwd);
     view.eye = eye; view.fwd = fwd; view.right = right; view.up = up;
+    view.squash = Math.max(0.32, Math.abs(Math.sin(cam.el)));
 
     // auto-fit: fit the frame horizontally and the frame plus the coordinate
     // labels vertically, so nothing gets clipped at the edges.
     var minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
     var i, sx, sz, half, pts;
     for (var pass = 0; pass < 2; pass++) {
-      half = pass === 0 ? 4.55 : 5.15;
+      half = pass === 0 ? 4.62 : 4.9;
       pts = [];
       for (i = 0; i < 4; i++) {
         sx = (i & 1) ? half : -half;
         sz = (i & 2) ? half : -half;
-        pts.push([sx, 0, sz], [sx, 1.25, sz]);
+        pts.push([sx, 0, sz], [sx, 1.55, sz]);
       }
       for (i = 0; i < pts.length; i++) {
         var p = pts[i], d = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
@@ -77,7 +88,7 @@
       }
     }
     var fw = Math.max(maxX - minX, 1e-3), fh = Math.max(maxY - minY, 1e-3);
-    var focal = Math.min((W * 0.94) / fw, (H * 0.96) / fh);
+    var focal = Math.min((W * 0.99) / fw, (H * 0.97) / fh);
     view.focal = focal;
     view.cx = W / 2 - focal * (minX + maxX) / 2;
     view.cy = H / 2 - focal * (minY + maxY) / 2;
@@ -120,19 +131,206 @@
     return [[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]];
   }
 
+  // ---------- 3D pieces (lathe profiles: [height, radius]) ----------
+  var PROFILE = {
+    P: { rings: [[0, 0.30], [0.08, 0.33], [0.20, 0.22], [0.42, 0.15], [0.58, 0.13], [0.68, 0.19], [0.76, 0.18], [0.82, 0.11], [0.90, 0.17], [0.98, 0.15]], ball: { y: 1.05, r: 0.15 } },
+    R: { rings: [[0, 0.32], [0.08, 0.35], [0.20, 0.25], [0.50, 0.21], [0.74, 0.24], [0.86, 0.32], [1.02, 0.32], [1.10, 0.27]], crenel: 1.14 },
+    N: { rings: [[0, 0.31], [0.08, 0.34], [0.20, 0.24], [0.42, 0.21], [0.60, 0.24], [0.74, 0.21]], head: true },
+    B: { rings: [[0, 0.30], [0.08, 0.34], [0.20, 0.23], [0.50, 0.16], [0.66, 0.13], [0.80, 0.20], [0.92, 0.18], [1.02, 0.11], [1.10, 0.08]], ball: { y: 1.20, r: 0.09 } },
+    Q: { rings: [[0, 0.32], [0.08, 0.36], [0.22, 0.26], [0.56, 0.18], [0.78, 0.15], [0.94, 0.24], [1.06, 0.22]], ball: { y: 1.16, r: 0.10 }, crown: 1.04 },
+    K: { rings: [[0, 0.33], [0.08, 0.37], [0.22, 0.27], [0.58, 0.19], [0.82, 0.16], [0.98, 0.25], [1.10, 0.23]], ball: { y: 1.20, r: 0.11 }, cross: true }
+  };
+  var COL_W = { hi: "#ffffff", mid: "#e7eef7", low: "#93a5ba", edge: "#5c6d81", line: "rgba(12,22,34,0.45)", detail: "#c3d0de" };
+  var COL_B = { hi: "#8ea4bb", mid: "#4a5b70", low: "#1b2531", edge: "#0a1119", line: "rgba(200,220,240,0.26)", detail: "#1b2532" };
+
+  function avgZ(pts) {
+    var sum = 0, n = 0;
+    for (var i = 0; i < pts.length; i++) {
+      var p = project(pts[i]);
+      if (!p) return 0;
+      sum += p.z; n++;
+    }
+    return n ? sum / n : 0;
+  }
+
+  function drawBoardBox() {
+    var half = 4.5, top = 0, bot = -0.66;
+    quad([[-5.6, -1.1, -5.6], [5.6, -1.1, -5.6], [5.6, -1.1, 5.6], [-5.6, -1.1, 5.6]], "rgba(0,0,0,0.55)");
+    var sides = [
+      { pts: [[-half, bot, half], [half, bot, half], [half, top, half], [-half, top, half]], c: "#152535" },
+      { pts: [[-half, bot, -half], [half, bot, -half], [half, top, -half], [-half, top, -half]], c: "#0a131c" },
+      { pts: [[-half, bot, -half], [-half, bot, half], [-half, top, half], [-half, top, -half]], c: "#0e1b28" },
+      { pts: [[half, bot, -half], [half, bot, half], [half, top, half], [half, top, -half]], c: "#0e1b28" }
+    ];
+    sides.sort(function (a, b) { return avgZ(b.pts) - avgZ(a.pts); });
+    for (var i = 0; i < sides.length; i++) quad(sides[i].pts, sides[i].c);
+    quad([[-half, top, -half], [half, top, -half], [half, top, half], [-half, top, half]], "#1d2e3f", "rgba(70,220,170,0.3)");
+    quad([[-4.08, 0.001, -4.08], [4.08, 0.001, -4.08], [4.08, 0.001, 4.08], [-4.08, 0.001, 4.08]], "#0f1a24");
+  }
+
+  // a turned piece: one silhouette built from the profile rings, shaded like a cylinder
+  function drawLathe(cx, cz, rings, lift, col) {
+    var pts = [], i, p;
+    for (i = 0; i < rings.length; i++) {
+      p = project([cx, lift + rings[i][0], cz]);
+      if (!p) return null;
+      pts.push({ x: p.x, y: p.y, rx: Math.max(0.6, rings[i][1] * p.s), s: p.s });
+    }
+    var top = pts[pts.length - 1];
+    var topRy = Math.max(0.5, top.rx * view.squash);
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x - pts[0].rx, pts[0].y);
+    for (i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x - pts[i].rx, pts[i].y);
+    ctx.ellipse(top.x, top.y, top.rx, topRy, 0, Math.PI, Math.PI * 2, false);
+    for (i = pts.length - 1; i >= 0; i--) ctx.lineTo(pts[i].x + pts[i].rx, pts[i].y);
+    ctx.closePath();
+    var widest = 0;
+    for (i = 0; i < pts.length; i++) widest = Math.max(widest, pts[i].rx);
+    var g = ctx.createLinearGradient(pts[0].x - widest, 0, pts[0].x + widest, 0);
+    g.addColorStop(0, col.edge);
+    g.addColorStop(0.16, col.mid);
+    g.addColorStop(0.36, col.hi);
+    g.addColorStop(0.58, col.mid);
+    g.addColorStop(1, col.low);
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.strokeStyle = col.line;
+    ctx.lineWidth = Math.max(0.7, widest * 0.03);
+    ctx.stroke();
+
+    // polished top surface
+    ctx.beginPath();
+    ctx.ellipse(top.x, top.y, top.rx, topRy, 0, 0, Math.PI * 2);
+    var tg = ctx.createLinearGradient(top.x - top.rx, top.y - topRy, top.x + top.rx, top.y + topRy);
+    tg.addColorStop(0, col.hi);
+    tg.addColorStop(0.6, col.mid);
+    tg.addColorStop(1, col.low);
+    ctx.fillStyle = tg;
+    ctx.fill();
+    return { x: top.x, y: top.y, rx: top.rx, ry: topRy, s: top.s };
+  }
+
+  function drawBall(cx, cz, y, r, col) {
+    var p = project([cx, y, cz]);
+    if (!p) return;
+    var rad = Math.max(0.8, r * p.s);
+    var g = ctx.createRadialGradient(p.x - rad * 0.35, p.y - rad * 0.4, rad * 0.08, p.x, p.y, rad);
+    g.addColorStop(0, col.hi);
+    g.addColorStop(0.55, col.mid);
+    g.addColorStop(1, col.edge);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.strokeStyle = col.line;
+    ctx.lineWidth = 0.7;
+    ctx.stroke();
+  }
+
+  function drawPiece(it) {
+    var white = E.colorOf(it.piece) === "w";
+    var type = it.piece.toUpperCase();
+    var prof = PROFILE[type] || PROFILE.P;
+    var col = white ? COL_W : COL_B;
+    var lift = it.lift || 0;
+
+    var sp = project([it.x, 0.006, it.z]);
+    if (sp) {
+      var sh = Math.max(0.6, sp.s * 0.34);
+      ctx.beginPath();
+      ctx.ellipse(sp.x, sp.y + sh * 0.06, sh, sh * view.squash, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(0,0,0," + Math.max(0.1, 0.34 - lift * 0.25) + ")";
+      ctx.fill();
+    }
+
+    var cap = drawLathe(it.x, it.z, prof.rings, lift, col);
+    if (!cap) return;
+
+    if (prof.ball) drawBall(it.x, it.z, lift + prof.ball.y, prof.ball.r, col);
+
+    if (prof.cross && cap) {
+      var up = project([it.x, lift + prof.ball.y + 0.34, it.z]);
+      if (up) {
+        var cw = Math.max(2, cap.s * 0.045);
+        var midY = (cap.y + up.y) / 2;
+        ctx.strokeStyle = white ? "#f6f9fc" : "#22303f";
+        ctx.lineCap = "round";
+        ctx.lineWidth = cw * 2;
+        ctx.beginPath();
+        ctx.moveTo(cap.x, cap.y - cap.ry);
+        ctx.lineTo(up.x, up.y);
+        ctx.stroke();
+        ctx.lineWidth = cw * 1.8;
+        ctx.beginPath();
+        ctx.moveTo(up.x - cw * 2.2, midY);
+        ctx.lineTo(up.x + cw * 2.2, midY);
+        ctx.stroke();
+        ctx.lineCap = "butt";
+      }
+    }
+
+    if (prof.crown) {
+      for (var c = 0; c < 6; c++) {
+        var ang = (c / 6) * Math.PI * 2 + 0.4;
+        drawBall(it.x + Math.cos(ang) * 0.21, it.z + Math.sin(ang) * 0.21, lift + prof.crown, 0.05, col);
+      }
+    }
+
+    if (prof.crenel) {
+      for (var b = 0; b < 4; b++) {
+        var ba = (b / 4) * Math.PI * 2 + Math.PI / 4;
+        drawBall(it.x + Math.cos(ba) * 0.24, it.z + Math.sin(ba) * 0.24, lift + prof.crenel, 0.06, col);
+      }
+    }
+
+    if (prof.head && cap) {
+      var fwd = white ? -1 : 1;
+      var neck = project([it.x, lift + 0.78, it.z]);
+      var face = project([it.x, lift + 1.02, it.z + fwd * 0.06]);
+      var nose = project([it.x, lift + 0.94, it.z + fwd * 0.3]);
+      if (neck && face && nose) {
+        var hw = Math.max(2, face.s * 0.17);
+        var hh = Math.max(2, face.s * 0.2);
+        ctx.beginPath();
+        ctx.moveTo(neck.x - hw, neck.y + hh * 0.2);
+        ctx.quadraticCurveTo(face.x - hw * 0.9, face.y - hh * 0.9, face.x - hw * 0.1, face.y - hh * 0.75);
+        ctx.lineTo(nose.x, nose.y);
+        ctx.lineTo(face.x + hw * 0.55, face.y - hh * 0.25);
+        ctx.quadraticCurveTo(neck.x + hw * 1.05, neck.y - hh * 0.2, neck.x + hw, neck.y + hh * 0.2);
+        ctx.closePath();
+        var hg = ctx.createLinearGradient(neck.x - hw, 0, neck.x + hw, 0);
+        hg.addColorStop(0, col.edge);
+        hg.addColorStop(0.35, col.mid);
+        hg.addColorStop(0.6, col.hi);
+        hg.addColorStop(1, col.low);
+        ctx.fillStyle = hg;
+        ctx.fill();
+        ctx.strokeStyle = col.line;
+        ctx.lineWidth = Math.max(0.6, hw * 0.12);
+        ctx.stroke();
+        // eye
+        ctx.beginPath();
+        ctx.arc(face.x + fwd * hw * 0.1, face.y - hh * 0.3, Math.max(0.8, hw * 0.13), 0, Math.PI * 2);
+        ctx.fillStyle = white ? "#7d8ea3" : "#05090e";
+        ctx.fill();
+      }
+    }
+  }
+
   function draw() {
     setupView();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
+
+    var bg = ctx.createRadialGradient(W * 0.5, H * 0.4, 8, W * 0.5, H * 0.5, Math.max(W, H) * 0.8);
+    bg.addColorStop(0, "rgba(26,48,64,0.85)");
+    bg.addColorStop(1, "rgba(5,8,12,0)");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    drawBoardBox();
+
     var f, r, sq;
-
-    // base shadow under the board
-    quad([[-5.1, -0.7, -5.1], [5.1, -0.7, -5.1], [5.1, -0.7, 5.1], [-5.1, -0.7, 5.1]], "rgba(0,0,0,0.55)");
-    // frame sides (a shallow box)
-    quad([[-4.5, -0.55, -4.5], [4.5, -0.55, -4.5], [4.5, -0.55, 4.5], [-4.5, -0.55, 4.5]], "#0d1620");
-    // frame top
-    quad([[-4.5, 0, -4.5], [4.5, 0, -4.5], [4.5, 0, 4.5], [-4.5, 0, 4.5]], "#16222f", "rgba(55,208,160,0.35)");
-
     var kingSq = E.kingSquare(state.board, state.turn);
     var inChk = E.inCheck(state, state.turn);
 
@@ -141,18 +339,18 @@
       for (f = 0; f < 8; f++) {
         sq = E.sqOf(f, r);
         var light = (f + r) % 2 === 1;
-        var base = light ? "#d3dfec" : "#243348";
-        var corners = squareCorners(f, r, 0.001);
+        var base = light ? "#dbe6f1" : "#27374b";
+        var corners = squareCorners(f, r, 0.002);
         quad(corners, base);
-        if (lastMove && (lastMove.from === sq || lastMove.to === sq)) quad(squareCorners(f, r, 0.002), "rgba(255,206,102,0.16)");
-        if (inChk && sq === kingSq) quad(squareCorners(f, r, 0.003), "rgba(255,80,80,0.42)");
-        if (sq === selected) quad(squareCorners(f, r, 0.004), "rgba(55,208,160,0.42)");
+        if (lastMove && (lastMove.from === sq || lastMove.to === sq)) quad(squareCorners(f, r, 0.004), "rgba(255,206,102,0.18)");
+        if (inChk && sq === kingSq) quad(squareCorners(f, r, 0.005), "rgba(255,80,80,0.45)");
+        if (sq === selected) quad(squareCorners(f, r, 0.006), "rgba(55,208,160,0.45)");
         var poly = corners.map(function (p) { return project(p); });
         if (poly.every(Boolean)) quads.push({ sq: sq, poly: poly, depth: poly.reduce(function (a, p) { return a + p.z; }, 0) / 4 });
       }
     }
 
-    // move markers
+    // legal-move markers
     for (var i = 0; i < legalForSel.length; i++) {
       var m = legalForSel[i];
       if (m.from !== selected) continue;
@@ -162,52 +360,42 @@
       var capture = state.board[m.to] !== "." || m.ep;
       ctx.beginPath();
       if (capture) {
-        ctx.arc(p.x, p.y, p.s * 0.34, 0, Math.PI * 2);
-        ctx.strokeStyle = "rgba(255,110,110,0.85)";
+        ctx.arc(p.x, p.y, Math.max(3, p.s * 0.3), 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(255,110,110,0.9)";
         ctx.lineWidth = Math.max(2, p.s * 0.06);
         ctx.stroke();
       } else {
-        ctx.arc(p.x, p.y, p.s * 0.15, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(55,208,160,0.8)";
+        ctx.arc(p.x, p.y, Math.max(2, p.s * 0.14), 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(55,208,160,0.85)";
         ctx.fill();
       }
     }
 
-    // pieces far -> near
+    // pieces, far to near, with the moving piece interpolated
+    var animPos = null;
+    if (anim) {
+      var k = Math.min(1, (performance.now() - anim.t0) / anim.dur);
+      var e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+      animPos = {
+        sq: anim.toSq,
+        x: anim.fromX + (anim.toX - anim.fromX) * e,
+        z: anim.fromZ + (anim.toZ - anim.fromZ) * e,
+        lift: Math.sin(k * Math.PI) * 0.42
+      };
+      if (k >= 1) anim = null;
+    }
     var list = [];
     for (var s = 0; s < 64; s++) {
       var piece = state.board[s];
       if (piece === ".") continue;
-      var pr = project([cellX(E.fileOf(s)), 0.02, cellZ(E.rankOf(s))]);
-      if (!pr) continue;
-      list.push({ piece: piece, p: pr, sq: s });
+      var px = cellX(E.fileOf(s)), pz = cellZ(E.rankOf(s)), lift = 0;
+      if (animPos && animPos.sq === s) { px = animPos.x; pz = animPos.z; lift = animPos.lift; }
+      var pb = project([px, 0, pz]);
+      if (!pb) continue;
+      list.push({ piece: piece, x: px, z: pz, lift: lift, depth: pb.z });
     }
-    list.sort(function (a, b) { return b.p.z - a.p.z; });
-    for (var k = 0; k < list.length; k++) {
-      var it = list[k];
-      var white = E.colorOf(it.piece) === "w";
-      var size = it.p.s * 1.02;
-      ctx.save();
-      ctx.beginPath();
-      ctx.ellipse(it.p.x, it.p.y, size * 0.3, size * 0.11, 0, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(0,0,0,0.38)";
-      ctx.fill();
-      ctx.beginPath();
-      ctx.ellipse(it.p.x, it.p.y - size * 0.03, size * 0.22, size * 0.08, 0, 0, Math.PI * 2);
-      ctx.fillStyle = white ? "rgba(240,244,250,0.9)" : "rgba(12,18,26,0.95)";
-      ctx.fill();
-      ctx.font = size + "px \"Segoe UI Symbol\", \"Apple Symbols\", \"Noto Sans Symbols\", serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "alphabetic";
-      ctx.lineJoin = "round";
-      ctx.lineWidth = Math.max(1.2, size * 0.055);
-      ctx.strokeStyle = white ? "rgba(10,16,24,0.85)" : "rgba(160,180,200,0.8)";
-      ctx.fillStyle = white ? "#f7fafd" : "#0d141d";
-      var glyph = GLYPH[it.piece.toUpperCase()];
-      ctx.strokeText(glyph, it.p.x, it.p.y - size * 0.06);
-      ctx.fillText(glyph, it.p.x, it.p.y - size * 0.06);
-      ctx.restore();
-    }
+    list.sort(function (a, b) { return b.depth - a.depth; });
+    for (var k2 = 0; k2 < list.length; k2++) drawPiece(list[k2]);
 
     // coordinates
     ctx.font = Math.max(9, W * 0.028) + "px GT America, system-ui, sans-serif";
@@ -216,9 +404,9 @@
     ctx.textBaseline = "middle";
     var files = "abcdefgh";
     for (f = 0; f < 8; f++) {
-      var pf = project([cellX(f), 0.01, 4.92]);
+      var pf = project([cellX(f), 0.01, 4.74]);
       if (pf) ctx.fillText(files[f], pf.x, pf.y);
-      var prn = project([-4.92, 0.01, cellZ(f)]);
+      var prn = project([-4.74, 0.01, cellZ(f)]);
       if (prn) ctx.fillText(String(f + 1), prn.x, prn.y);
     }
   }
@@ -337,6 +525,11 @@
     legalForSel = [];
     updateTurn();
     evaluate();
+    dirty = true;
+    if (!gameEnd) {
+      if (autoFlip && mode.kind === "pvp") cam.taz += Math.PI;
+      maybeBot();
+    }
   }
 
   function tryMove(from, to) {
@@ -373,7 +566,8 @@
   }
 
   function onTap(x, y) {
-    if (gameEnd || pendingPromo) return;
+    if (gameEnd || pendingPromo || !started || thinking) return;
+    if (mode.kind === "bot" && state.turn === "b") return;
     var sq = hitSquare(x, y);
     if (sq < 0) { selected = -1; legalForSel = []; return; }
     if (selected >= 0 && tryMove(selected, sq)) return;
@@ -410,6 +604,7 @@
     ptr.down = false;
     if (!ptr.moved && Date.now() - ptr.t0 < 800) {
       var rect = canvas.getBoundingClientRect();
+      dirty = true;
       onTap(ev.clientX - rect.left, ev.clientY - rect.top);
     }
   });
@@ -419,27 +614,75 @@
   document.getElementById("endNew").addEventListener("click", newGame);
   var topBtn = document.getElementById("viewBtn");
   topBtn.addEventListener("click", function () {
-    if (cam.tel > 1.2) { cam.tel = 1.12; topBtn.textContent = "من فوق"; }
-    else { cam.tel = 1.46; topBtn.textContent = "من الجنب"; }
+    if (cam.tel > 1.2) { cam.tel = 0.74; topBtn.textContent = "من فوق"; }
+    else { cam.tel = 1.34; topBtn.textContent = "من الجنب"; }
   });
-  document.getElementById("camBtn").addEventListener("click", function () { cam.taz = 0; cam.tel = cam.tel > 1.2 ? 1.46 : 1.12; });
+  var camBtn = document.getElementById("camBtn");
+  if (camBtn) camBtn.addEventListener("click", function () { cam.taz = 0; cam.tel = cam.tel > 1.2 ? 1.46 : 1.12; });
+
+  function maybeBot() {
+    if (mode.kind !== "bot" || gameEnd || pendingPromo || !started) return;
+    if (state.turn !== "b") return;
+    thinking = true;
+    setStatus("الكمبيوتر (" + window.ChessAI.nameOf(mode.level) + ") بيفكر…", null);
+    setTimeout(function () {
+      var mv = window.ChessAI.bestMove(state, mode.level);
+      thinking = false;
+      if (!mv || gameEnd) return;
+      applyMove(mv);
+      if (!gameEnd) setStatus("دورك — المس القطعة واختار مكانها", null);
+    }, 150);
+  }
+
+  function chooseMode(kind, level) {
+    mode.kind = kind === "bot" ? "bot" : "pvp";
+    mode.level = level || 2;
+    started = true;
+    if (modeModal) modeModal.hidden = true;
+    if (modeTag) {
+      modeTag.hidden = false;
+      modeTag.textContent = mode.kind === "bot" ? "الكمبيوتر: " + window.ChessAI.nameOf(mode.level) : "لاعبين";
+    }
+    newGame();
+    setStatus(mode.kind === "bot" ? "انت الأبيض — ابدأ" : "الأبيض يبدأ — المس القطعة واختار مكانها", null);
+    dirty = true;
+  }
 
   function newGame() {
     state = E.fromFEN(E.START);
     selected = -1; legalForSel = []; lastMove = null; gameEnd = null; pendingPromo = null;
-    repCount = {}; logItems = [];
+    repCount = {}; logItems = []; anim = null; thinking = false; dirty = true;
     promoModal.hidden = true; endModal.hidden = true;
     renderLog(); renderCaptures(); updateTurn();
     setStatus("لعبة جديدة — دور الأبيض", null);
   }
 
-  window.addEventListener("resize", function () { resize(); });
+  if (modeModal) {
+    modeModal.addEventListener("click", function (ev) {
+      var t = ev.target;
+      while (t && t !== modeModal && !t.getAttribute) t = t.parentNode;
+      var b = t && t.getAttribute ? t.closest("[data-mode]") : null;
+      if (!b) return;
+      chooseMode(b.getAttribute("data-mode"), parseInt(b.getAttribute("data-level") || "0", 10));
+    });
+  }
+  if (flipBtn) flipBtn.addEventListener("click", function () { cam.taz += Math.PI; dirty = true; });
+  if (autoFlipBtn) autoFlipBtn.addEventListener("click", function () {
+    autoFlip = !autoFlip;
+    autoFlipBtn.classList.toggle("is-on", autoFlip);
+    autoFlipBtn.textContent = autoFlip ? "القلب التلقائي: شغال" : "القلب التلقائي";
+  });
+  var changeModeBtn = document.getElementById("changeMode");
+  if (changeModeBtn) changeModeBtn.addEventListener("click", function () { if (modeModal) modeModal.hidden = false; });
+
+  window.addEventListener("resize", function () { resize(); dirty = true; });
   window.addEventListener("orientationchange", function () { setTimeout(resize, 120); });
 
   function loop() {
+    var moving = Math.abs(cam.taz - cam.az) + Math.abs(cam.tel - cam.el) > 0.0008;
     cam.az += (cam.taz - cam.az) * 0.18;
     cam.el += (cam.tel - cam.el) * 0.18;
-    draw();
+    if (moving || anim || dirty) { draw(); dirty = false; }
     requestAnimationFrame(loop);
   }
 
@@ -465,8 +708,24 @@
       return false;
     },
     reset: newGame,
+    mode: chooseMode,
+    autoflip: function () { autoFlip = !autoFlip; },
+    thinking: function () { return thinking; },
     end: function () { return gameEnd; }
   };
+
+  if (location.hash === "#bottest") {
+    setTimeout(function () {
+      chooseMode("bot", 3);
+      var played = window.chessApp.play("e2", "e4");
+      setTimeout(function () {
+        var fen = E.toFEN(state);
+        var botMoved = state.fullmove >= 2 && state.turn === "w";
+        document.title = "BOTTEST " + (played && botMoved ? "OK" : "FAIL") + " " + fen;
+        console.log("[bot-autotest]", played, botMoved, fen);
+      }, 3000);
+    }, 500);
+  }
 
   if (location.hash === "#autotest") {
     setTimeout(function () {

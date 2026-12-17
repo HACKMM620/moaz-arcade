@@ -14,6 +14,14 @@
 <div class="zg">
   <canvas id="view"></canvas>
   <div class="zg-vignette" aria-hidden="true"></div>
+  <div class="zg-rotate" id="rotate" hidden>
+    <div class="zg-rotate-box">
+      <div class="zg-phone" aria-hidden="true"></div>
+      <p>لفّ الموبايل بالعرض</p>
+      <small>اللعبة معمولة بالعرض. المتصفح ده مش بيرضا يقلبها لوحده، فلفّه بإيدك وبعدها اضغط «ابدأ».</small>
+      <button type="button" class="zg-btn" id="rotateSkip">كمّل بالطول</button>
+    </div>
+  </div>
   <div class="zg-hud">
     <div class="zg-hud-row">
       <a class="zg-back" href="./" aria-label="رجوع للمعرض">› <span>رجوع</span></a>
@@ -42,11 +50,12 @@
     <div class="zg-card">
       <p class="zg-kicker">شوتر الزومبي</p>
       <h1>المدينة بقت زومبي</h1>
-      <p>خريطة كبيرة ومباني تدخلها، ذخيرة وإسعافات في الطريق، وموجات ورا موجات.</p>
+      <p>خريطة كبيرة وأرض عشب ومباني تدخلها. جوه البيوت صناديق خشب فيها إمدادات، وموجات ورا موجات.</p>
       <ul class="zg-how">
         <li>حرّك بالعصاية اللي تحت شمال.</li>
-        <li>لف نظرك بسحب صباعك على نص الشاشة اليمين.</li>
+        <li>لف نظرك بسحب صباعك على نص الشاشة اليمين: يمين وشمال، وفوق وتحت.</li>
         <li>«إطلاق» تضرب، و«تعبئة» تملّي المخزن.</li>
+        <li>قرّب من أي صندوق خشب واضغط «افتح الصندوق» تاخد اللي جواه.</li>
       </ul>
       <button type="button" class="zg-btn zg-btn-go" id="startBtn">ابدأ</button>
     </div>

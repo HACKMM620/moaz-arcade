@@ -14,7 +14,7 @@
 <div class="ch">
   <header class="ch-top">
     <a class="ch-back" href="./" aria-label="رجوع للمعرض">› <span>رجوع</span></a>
-    <div class="ch-turn"><span class="ch-dot" id="turnDot"></span><span id="turnText">دور الأبيض</span></div>
+    <div class="ch-turn"><span class="ch-dot" id="turnDot"></span><span id="turnText">دور الأبيض</span><span class="ch-tag" id="modeTag" hidden></span></div>
     <button type="button" class="ch-btn" id="newGame">لعبة جديدة</button>
   </header>
   <div class="ch-main">
@@ -28,10 +28,30 @@
       <div class="ch-log" id="log"></div>
       <div class="ch-actions">
         <button type="button" class="ch-btn" id="viewBtn">من فوق</button>
-        <button type="button" class="ch-btn" id="camBtn">رجّع الزاوية</button>
+        <button type="button" class="ch-btn" id="flipBtn">اقلب اللوح</button>
+        <button type="button" class="ch-btn" id="autoFlipBtn">القلب التلقائي</button>
+        <button type="button" class="ch-btn" id="changeMode">الوضع</button>
       </div>
-      <p class="ch-tip">اسحب بإصبعك على اللوح تلفّه، واضغط «من فوق» تشوفه من فوق.</p>
+      <p class="ch-tip">اسحب بإصبعك على اللوح تلفّه وتغيّر زاوية النظر، واضغط «من فوق» تشوفه من فوق.</p>
     </aside>
+  </div>
+</div>
+<div class="ch-modal" id="modeModal">
+  <div class="ch-card ch-mode-card">
+    <p class="ch-kicker">شطرنج ثلاثي الأبعاد</p>
+    <h2>اختار طريقة اللعب</h2>
+    <button type="button" class="ch-mode-btn is-main" data-mode="pvp">
+      <b>لاعبين على نفس الموبايل</b>
+      <small>انت وصاحبك من نفس الشاشة</small>
+    </button>
+    <p class="ch-mode-label">ضد الكمبيوتر</p>
+    <div class="ch-levels">
+      <button type="button" class="ch-mode-btn" data-mode="bot" data-level="1"><b>مبتدئ</b><small>بيغلط كتير</small></button>
+      <button type="button" class="ch-mode-btn" data-mode="bot" data-level="2"><b>متوسط</b><small>بيلعب معقول</small></button>
+      <button type="button" class="ch-mode-btn" data-mode="bot" data-level="3"><b>محترف</b><small>صعب تغلبه</small></button>
+      <button type="button" class="ch-mode-btn" data-mode="bot" data-level="4"><b>خبير</b><small>أصعب مستوى</small></button>
+    </div>
+    <a class="ch-btn" href="./" style="text-decoration:none;display:flex;align-items:center;justify-content:center">رجوع للمعرض</a>
   </div>
 </div>
 <div class="ch-modal" id="promoModal" hidden>
@@ -50,6 +70,7 @@
   </div>
 </div>
 <script src="chess-engine.js"></script>
+<script src="chess-ai.js"></script>
 <script src="chess.js"></script>
 </body>
 </html>

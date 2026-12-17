@@ -139,3 +139,31 @@ body.zg-body {
 .zg-how { margin: 0; padding-inline-start: 18px; text-align: start; font-size: 13px; line-height: 1.9; color: rgba(255,255,255,.62); }
 .zg-btn-go { min-height: 50px; font-size: 16px; font-weight: 700; background: #1c8a68; border-color: #37d0a0; color: #04120a; }
 .zg-flash { position: absolute; inset: 0; background: rgba(255,60,40,.35); opacity: 0; pointer-events: none; transition: opacity .12s ease; }
+
+/* landscape prompt + crate hint */
+.zg-rotate {
+  position: absolute; inset: 0; z-index: 30;
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px; text-align: center; direction: rtl;
+  background: rgba(3,6,10,.95);
+  backdrop-filter: blur(6px);
+}
+.zg-rotate[hidden] { display: none; }
+.zg-rotate-box { display: flex; flex-direction: column; align-items: center; gap: 12px; max-width: 320px; }
+.zg-phone {
+  width: 62px; height: 108px; border-radius: 12px;
+  border: 3px solid #8ef0c4; background: rgba(142,240,196,.08);
+  box-shadow: 0 0 24px rgba(142,240,196,.25);
+  animation: zg-tilt 2.2s ease-in-out infinite;
+}
+@keyframes zg-tilt {
+  0%, 18% { transform: rotate(0deg); }
+  58%, 100% { transform: rotate(-90deg); }
+}
+.zg-rotate-box p { margin: 0; font-size: 18px; font-weight: 700; color: #eef3f8; }
+.zg-rotate-box small { font-size: 12px; line-height: 1.75; color: rgba(255,255,255,.55); }
+.zg-btn.is-hot {
+  background: linear-gradient(180deg, #ffe08a, #d8b03a);
+  border-color: #ffe9a8; color: #1a1206; font-weight: 700;
+  box-shadow: 0 6px 18px rgba(216,176,58,.4);
+}
