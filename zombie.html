@@ -9,6 +9,7 @@
 <title>شوتر الزومبي — لمه</title>
 <link rel="stylesheet" href="main.css">
 <link rel="stylesheet" href="zombie.css">
+<link rel="stylesheet" href="motion.css">
 </head>
 <body class="zg-body">
 <div class="zg">
@@ -41,11 +42,11 @@
   <div class="zg-controls">
     <div class="zg-stick" id="stick"><div class="zg-knob" id="knob"></div></div>
     <div class="zg-btns">
-      <button type="button" class="zg-btn zg-btn-use" id="useBtn">التقاط</button>
-      <button type="button" class="zg-btn zg-btn-reload" id="reloadBtn">تعبئة</button>
-      <button type="button" class="zg-btn zg-btn-fire" id="fireBtn">إطلاق</button>
+      <button type="button" class="zg-btn zg-btn-use" id="useBtn" data-act="use">التقاط</button>
+      <button type="button" class="zg-btn zg-btn-reload" id="reloadBtn" data-act="reload">تعبئة</button>
     </div>
   </div>
+  <div class="zg-aimhint" id="aimHint" aria-hidden="true">اسحب هنا — تصوّب وتضرب بنفس الصباع</div>
   <div class="zg-menu" id="menu">
     <div class="zg-card">
       <p class="zg-kicker">شوتر الزومبي</p>
@@ -53,8 +54,9 @@
       <p>خريطة كبيرة وأرض عشب ومباني تدخلها. جوه البيوت صناديق خشب فيها إمدادات، وموجات ورا موجات.</p>
       <ul class="zg-how">
         <li>حرّك بالعصاية اللي تحت شمال.</li>
-        <li>لف نظرك بسحب صباعك على نص الشاشة اليمين: يمين وشمال، وفوق وتحت.</li>
-        <li>«إطلاق» تضرب، و«تعبئة» تملّي المخزن.</li>
+        <li>اسحب بإصبعك على نص الشاشة اليمين: تصوّب وتضرب في نفس الوقت — مش محتاج صباع تاني للإطلاق.</li>
+        <li>سيب صباعك عشان تبطّل ضرب. المخزن بيعبّي لوحده لما يفضى.</li>
+        <li>عايز تعبّي بسرعة؟ دوس بإصبع تاني في أي مكان وانت لسه بتضرب.</li>
         <li>قرّب من أي صندوق خشب واضغط «افتح الصندوق» تاخد اللي جواه.</li>
       </ul>
       <button type="button" class="zg-btn zg-btn-go" id="startBtn">ابدأ</button>
@@ -71,5 +73,6 @@
   </div>
 </div>
 <script src="zombie.js"></script>
+<script src="motion.js"></script>
 </body>
 </html>

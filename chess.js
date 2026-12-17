@@ -1,4 +1,4 @@
-/* chess.js — 3D canvas chess UI (two players, same device). */
+/* chess.js — 2D chess board for لمه: two players on one phone, or against the computer. */
 (function () {
   "use strict";
   var E = window.ChessEngine;
@@ -22,6 +22,25 @@
 
   var GLYPH = { K: "\u265A", Q: "\u265B", R: "\u265C", B: "\u265D", N: "\u265E", P: "\u265F" };
   var AR = { w: "الأبيض", b: "الأسود", Q: "وزير", R: "رخ", B: "فيل", N: "حصان" };
+  var FILES = "abcdefgh";
+
+  var COL = {
+    light: "#e8eef6",
+    dark: "#5a7794",
+    frame: "#0b1420",
+    frameEdge: "rgba(255,255,255,.12)",
+    coordOnLight: "rgba(28,44,60,.55)",
+    coordOnDark: "rgba(236,245,253,.66)",
+    whiteFill: "#fdfefe",
+    whiteEdge: "#17222e",
+    blackFill: "#141d27",
+    blackEdge: "#a8bccf",
+    last: "rgba(55,208,160,.32)",
+    sel: "rgba(255,214,102,.55)",
+    dot: "rgba(14,24,34,.36)",
+    dotOnDark: "rgba(10,18,26,.5)",
+    check: "rgba(255,86,72,.6)"
+  };
 
   var state = E.fromFEN(E.START);
   var selected = -1;
@@ -30,404 +49,233 @@
   var gameEnd = null;
   var pendingPromo = null;
   var repCount = {};
-  var moveNo = 1;
   var logItems = [];
-
-  var cam = { az: 0, el: 0.74, taz: 0, tel: 0.74 };
-  var anim = null;
-  var dirty = true;
   var mode = { kind: "pvp", level: 2 };
   var thinking = false;
   var autoFlip = false;
   var started = false;
-  var view = { eye: [0, 0, 0], fwd: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], focal: 600, cx: 0, cy: 0 };
-  var quads = [];
-  var W = 360, H = 480, dpr = 1;
+  var flipped = false;
+  var dirty = true;
+  var anim = null;
+  var B = { size: 320, sq: 40 };
 
-  function norm(v) { var l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; }
-  function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
-  function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-
-  function resize() {
-    dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-    W = canvas.clientWidth || window.innerWidth;
-    H = canvas.clientHeight || 400;
-    canvas.width = Math.round(W * dpr);
-    canvas.height = Math.round(H * dpr);
-  }
-
-  function setupView() {
-    var ce = Math.cos(cam.el), se = Math.sin(cam.el);
-    var dist = 13.2;
-    var eye = [dist * Math.sin(cam.az) * ce, dist * se, dist * Math.cos(cam.az) * ce];
-    var fwd = norm([-eye[0], -eye[1], -eye[2]]);
-    var right = norm(cross(fwd, [0, 1, 0]));
-    var up = cross(right, fwd);
-    view.eye = eye; view.fwd = fwd; view.right = right; view.up = up;
-    view.squash = Math.max(0.32, Math.abs(Math.sin(cam.el)));
-
-    // auto-fit: fit the frame horizontally and the frame plus the coordinate
-    // labels vertically, so nothing gets clipped at the edges.
-    var minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
-    var i, sx, sz, half, pts;
-    for (var pass = 0; pass < 2; pass++) {
-      half = pass === 0 ? 4.62 : 4.9;
-      pts = [];
-      for (i = 0; i < 4; i++) {
-        sx = (i & 1) ? half : -half;
-        sz = (i & 2) ? half : -half;
-        pts.push([sx, 0, sz], [sx, 1.55, sz]);
-      }
-      for (i = 0; i < pts.length; i++) {
-        var p = pts[i], d = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
-        var z = dot(d, fwd);
-        if (z < 0.3) continue;
-        var px = dot(d, right) / z, py = -dot(d, up) / z;
-        if (pass === 0) { if (px < minX) minX = px; if (px > maxX) maxX = px; }
-        if (py < minY) minY = py; if (py > maxY) maxY = py;
-      }
-    }
-    var fw = Math.max(maxX - minX, 1e-3), fh = Math.max(maxY - minY, 1e-3);
-    var focal = Math.min((W * 0.99) / fw, (H * 0.97) / fh);
-    view.focal = focal;
-    view.cx = W / 2 - focal * (minX + maxX) / 2;
-    view.cy = H / 2 - focal * (minY + maxY) / 2;
-  }
-
-  function project(p) {
-    var d = [p[0] - view.eye[0], p[1] - view.eye[1], p[2] - view.eye[2]];
-    var z = dot(d, view.fwd);
-    if (z < 0.25) return null;
-    return {
-      x: view.cx + (dot(d, view.right) / z) * view.focal,
-      y: view.cy - (dot(d, view.up) / z) * view.focal,
-      z: z,
-      s: view.focal / z
-    };
-  }
-
-  function quad(points, fill, stroke) {
-    var p0 = project(points[0]);
-    if (!p0) return null;
-    ctx.beginPath();
-    ctx.moveTo(p0.x, p0.y);
-    for (var i = 1; i < points.length; i++) {
-      var p = project(points[i]);
-      if (!p) return null;
-      ctx.lineTo(p.x, p.y);
-    }
-    ctx.closePath();
-    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
-    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke(); }
-    return p0;
-  }
-
-  function cellX(f) { return f - 3.5; }
-  function cellZ(r) { return 3.5 - r; }
-  function sqName(sq) { return E.nameOf(sq); }
-
-  function squareCorners(f, r, y) {
-    var x0 = cellX(f) - 0.5, x1 = cellX(f) + 0.5, z0 = cellZ(r) - 0.5, z1 = cellZ(r) + 0.5;
-    return [[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]];
-  }
-
-  // ---------- 3D pieces (lathe profiles: [height, radius]) ----------
-  var PROFILE = {
-    P: { rings: [[0, 0.30], [0.08, 0.33], [0.20, 0.22], [0.42, 0.15], [0.58, 0.13], [0.68, 0.19], [0.76, 0.18], [0.82, 0.11], [0.90, 0.17], [0.98, 0.15]], ball: { y: 1.05, r: 0.15 } },
-    R: { rings: [[0, 0.32], [0.08, 0.35], [0.20, 0.25], [0.50, 0.21], [0.74, 0.24], [0.86, 0.32], [1.02, 0.32], [1.10, 0.27]], crenel: 1.14 },
-    N: { rings: [[0, 0.31], [0.08, 0.34], [0.20, 0.24], [0.42, 0.21], [0.60, 0.24], [0.74, 0.21]], head: true },
-    B: { rings: [[0, 0.30], [0.08, 0.34], [0.20, 0.23], [0.50, 0.16], [0.66, 0.13], [0.80, 0.20], [0.92, 0.18], [1.02, 0.11], [1.10, 0.08]], ball: { y: 1.20, r: 0.09 } },
-    Q: { rings: [[0, 0.32], [0.08, 0.36], [0.22, 0.26], [0.56, 0.18], [0.78, 0.15], [0.94, 0.24], [1.06, 0.22]], ball: { y: 1.16, r: 0.10 }, crown: 1.04 },
-    K: { rings: [[0, 0.33], [0.08, 0.37], [0.22, 0.27], [0.58, 0.19], [0.82, 0.16], [0.98, 0.25], [1.10, 0.23]], ball: { y: 1.20, r: 0.11 }, cross: true }
-  };
-  var COL_W = { hi: "#ffffff", mid: "#e7eef7", low: "#93a5ba", edge: "#5c6d81", line: "rgba(12,22,34,0.45)", detail: "#c3d0de" };
-  var COL_B = { hi: "#8ea4bb", mid: "#4a5b70", low: "#1b2531", edge: "#0a1119", line: "rgba(200,220,240,0.26)", detail: "#1b2532" };
-
-  function avgZ(pts) {
-    var sum = 0, n = 0;
-    for (var i = 0; i < pts.length; i++) {
-      var p = project(pts[i]);
-      if (!p) return 0;
-      sum += p.z; n++;
-    }
-    return n ? sum / n : 0;
-  }
-
-  function drawBoardBox() {
-    var half = 4.5, top = 0, bot = -0.66;
-    quad([[-5.6, -1.1, -5.6], [5.6, -1.1, -5.6], [5.6, -1.1, 5.6], [-5.6, -1.1, 5.6]], "rgba(0,0,0,0.55)");
-    var sides = [
-      { pts: [[-half, bot, half], [half, bot, half], [half, top, half], [-half, top, half]], c: "#152535" },
-      { pts: [[-half, bot, -half], [half, bot, -half], [half, top, -half], [-half, top, -half]], c: "#0a131c" },
-      { pts: [[-half, bot, -half], [-half, bot, half], [-half, top, half], [-half, top, -half]], c: "#0e1b28" },
-      { pts: [[half, bot, -half], [half, bot, half], [half, top, half], [half, top, -half]], c: "#0e1b28" }
-    ];
-    sides.sort(function (a, b) { return avgZ(b.pts) - avgZ(a.pts); });
-    for (var i = 0; i < sides.length; i++) quad(sides[i].pts, sides[i].c);
-    quad([[-half, top, -half], [half, top, -half], [half, top, half], [-half, top, half]], "#1d2e3f", "rgba(70,220,170,0.3)");
-    quad([[-4.08, 0.001, -4.08], [4.08, 0.001, -4.08], [4.08, 0.001, 4.08], [-4.08, 0.001, 4.08]], "#0f1a24");
-  }
-
-  // a turned piece: one silhouette built from the profile rings, shaded like a cylinder
-  function drawLathe(cx, cz, rings, lift, col) {
-    var pts = [], i, p;
-    for (i = 0; i < rings.length; i++) {
-      p = project([cx, lift + rings[i][0], cz]);
-      if (!p) return null;
-      pts.push({ x: p.x, y: p.y, rx: Math.max(0.6, rings[i][1] * p.s), s: p.s });
-    }
-    var top = pts[pts.length - 1];
-    var topRy = Math.max(0.5, top.rx * view.squash);
-    ctx.beginPath();
-    ctx.moveTo(pts[0].x - pts[0].rx, pts[0].y);
-    for (i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x - pts[i].rx, pts[i].y);
-    ctx.ellipse(top.x, top.y, top.rx, topRy, 0, Math.PI, Math.PI * 2, false);
-    for (i = pts.length - 1; i >= 0; i--) ctx.lineTo(pts[i].x + pts[i].rx, pts[i].y);
-    ctx.closePath();
-    var widest = 0;
-    for (i = 0; i < pts.length; i++) widest = Math.max(widest, pts[i].rx);
-    var g = ctx.createLinearGradient(pts[0].x - widest, 0, pts[0].x + widest, 0);
-    g.addColorStop(0, col.edge);
-    g.addColorStop(0.16, col.mid);
-    g.addColorStop(0.36, col.hi);
-    g.addColorStop(0.58, col.mid);
-    g.addColorStop(1, col.low);
-    ctx.fillStyle = g;
-    ctx.fill();
-    ctx.strokeStyle = col.line;
-    ctx.lineWidth = Math.max(0.7, widest * 0.03);
-    ctx.stroke();
-
-    // polished top surface
-    ctx.beginPath();
-    ctx.ellipse(top.x, top.y, top.rx, topRy, 0, 0, Math.PI * 2);
-    var tg = ctx.createLinearGradient(top.x - top.rx, top.y - topRy, top.x + top.rx, top.y + topRy);
-    tg.addColorStop(0, col.hi);
-    tg.addColorStop(0.6, col.mid);
-    tg.addColorStop(1, col.low);
-    ctx.fillStyle = tg;
-    ctx.fill();
-    return { x: top.x, y: top.y, rx: top.rx, ry: topRy, s: top.s };
-  }
-
-  function drawBall(cx, cz, y, r, col) {
-    var p = project([cx, y, cz]);
-    if (!p) return;
-    var rad = Math.max(0.8, r * p.s);
-    var g = ctx.createRadialGradient(p.x - rad * 0.35, p.y - rad * 0.4, rad * 0.08, p.x, p.y, rad);
-    g.addColorStop(0, col.hi);
-    g.addColorStop(0.55, col.mid);
-    g.addColorStop(1, col.edge);
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
-    ctx.fillStyle = g;
-    ctx.fill();
-    ctx.strokeStyle = col.line;
-    ctx.lineWidth = 0.7;
-    ctx.stroke();
-  }
-
-  function drawPiece(it) {
-    var white = E.colorOf(it.piece) === "w";
-    var type = it.piece.toUpperCase();
-    var prof = PROFILE[type] || PROFILE.P;
-    var col = white ? COL_W : COL_B;
-    var lift = it.lift || 0;
-
-    var sp = project([it.x, 0.006, it.z]);
-    if (sp) {
-      var sh = Math.max(0.6, sp.s * 0.34);
-      ctx.beginPath();
-      ctx.ellipse(sp.x, sp.y + sh * 0.06, sh, sh * view.squash, 0, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(0,0,0," + Math.max(0.1, 0.34 - lift * 0.25) + ")";
-      ctx.fill();
-    }
-
-    var cap = drawLathe(it.x, it.z, prof.rings, lift, col);
-    if (!cap) return;
-
-    if (prof.ball) drawBall(it.x, it.z, lift + prof.ball.y, prof.ball.r, col);
-
-    if (prof.cross && cap) {
-      var up = project([it.x, lift + prof.ball.y + 0.34, it.z]);
-      if (up) {
-        var cw = Math.max(2, cap.s * 0.045);
-        var midY = (cap.y + up.y) / 2;
-        ctx.strokeStyle = white ? "#f6f9fc" : "#22303f";
-        ctx.lineCap = "round";
-        ctx.lineWidth = cw * 2;
-        ctx.beginPath();
-        ctx.moveTo(cap.x, cap.y - cap.ry);
-        ctx.lineTo(up.x, up.y);
-        ctx.stroke();
-        ctx.lineWidth = cw * 1.8;
-        ctx.beginPath();
-        ctx.moveTo(up.x - cw * 2.2, midY);
-        ctx.lineTo(up.x + cw * 2.2, midY);
-        ctx.stroke();
-        ctx.lineCap = "butt";
-      }
-    }
-
-    if (prof.crown) {
-      for (var c = 0; c < 6; c++) {
-        var ang = (c / 6) * Math.PI * 2 + 0.4;
-        drawBall(it.x + Math.cos(ang) * 0.21, it.z + Math.sin(ang) * 0.21, lift + prof.crown, 0.05, col);
-      }
-    }
-
-    if (prof.crenel) {
-      for (var b = 0; b < 4; b++) {
-        var ba = (b / 4) * Math.PI * 2 + Math.PI / 4;
-        drawBall(it.x + Math.cos(ba) * 0.24, it.z + Math.sin(ba) * 0.24, lift + prof.crenel, 0.06, col);
-      }
-    }
-
-    if (prof.head && cap) {
-      var fwd = white ? -1 : 1;
-      var neck = project([it.x, lift + 0.78, it.z]);
-      var face = project([it.x, lift + 1.02, it.z + fwd * 0.06]);
-      var nose = project([it.x, lift + 0.94, it.z + fwd * 0.3]);
-      if (neck && face && nose) {
-        var hw = Math.max(2, face.s * 0.17);
-        var hh = Math.max(2, face.s * 0.2);
-        ctx.beginPath();
-        ctx.moveTo(neck.x - hw, neck.y + hh * 0.2);
-        ctx.quadraticCurveTo(face.x - hw * 0.9, face.y - hh * 0.9, face.x - hw * 0.1, face.y - hh * 0.75);
-        ctx.lineTo(nose.x, nose.y);
-        ctx.lineTo(face.x + hw * 0.55, face.y - hh * 0.25);
-        ctx.quadraticCurveTo(neck.x + hw * 1.05, neck.y - hh * 0.2, neck.x + hw, neck.y + hh * 0.2);
-        ctx.closePath();
-        var hg = ctx.createLinearGradient(neck.x - hw, 0, neck.x + hw, 0);
-        hg.addColorStop(0, col.edge);
-        hg.addColorStop(0.35, col.mid);
-        hg.addColorStop(0.6, col.hi);
-        hg.addColorStop(1, col.low);
-        ctx.fillStyle = hg;
-        ctx.fill();
-        ctx.strokeStyle = col.line;
-        ctx.lineWidth = Math.max(0.6, hw * 0.12);
-        ctx.stroke();
-        // eye
-        ctx.beginPath();
-        ctx.arc(face.x + fwd * hw * 0.1, face.y - hh * 0.3, Math.max(0.8, hw * 0.13), 0, Math.PI * 2);
-        ctx.fillStyle = white ? "#7d8ea3" : "#05090e";
-        ctx.fill();
-      }
-    }
-  }
-
-  function draw() {
-    setupView();
+  // ---------- geometry ----------
+  function layout() {
+    var stage = canvas.parentNode;
+    var aw = stage.clientWidth || 320;
+    var ah = stage.clientHeight || 320;
+    var size = Math.floor(Math.min(aw, ah));
+    if (size < 160) size = Math.min(aw, ah);
+    if (size < 120) size = 120;
+    var dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    canvas.style.width = size + "px";
+    canvas.style.height = size + "px";
+    canvas.width = Math.round(size * dpr);
+    canvas.height = Math.round(size * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, W, H);
+    B.size = size;
+    B.sq = size / 8;
+    dirty = true;
+  }
 
-    var bg = ctx.createRadialGradient(W * 0.5, H * 0.4, 8, W * 0.5, H * 0.5, Math.max(W, H) * 0.8);
-    bg.addColorStop(0, "rgba(26,48,64,0.85)");
-    bg.addColorStop(1, "rgba(5,8,12,0)");
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, W, H);
+  // board square index (0 = a1 .. 63 = h8) -> column/row on screen
+  function colOf(sq) {
+    var f = sq & 7;
+    return flipped ? 7 - f : f;
+  }
+  function rowOf(sq) {
+    var r = sq >> 3;
+    return flipped ? r : 7 - r;
+  }
+  function sqAt(px, py) {
+    var c = Math.floor(px / B.sq), r = Math.floor(py / B.sq);
+    if (c < 0 || c > 7 || r < 0 || r > 7) return -1;
+    var f = flipped ? 7 - c : c;
+    var rank = flipped ? r : 7 - r;
+    return rank * 8 + f;
+  }
+  function squareName(sq) { return FILES[sq & 7] + (((sq >> 3) + 1)); }
 
-    drawBoardBox();
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  }
 
-    var f, r, sq;
-    var kingSq = E.kingSquare(state.board, state.turn);
-    var inChk = E.inCheck(state, state.turn);
+  // ---------- drawing ----------
+  function drawFrame() {
+    var pad = Math.max(3, B.size * 0.016);
+    var r = B.size * 0.035;
+    ctx.fillStyle = COL.frame;
+    roundRect(0, 0, B.size, B.size, r);
+    ctx.fill();
+    ctx.strokeStyle = COL.frameEdge;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    return pad;
+  }
 
-    quads = [];
-    for (r = 7; r >= 0; r--) {
-      for (f = 0; f < 8; f++) {
-        sq = E.sqOf(f, r);
-        var light = (f + r) % 2 === 1;
-        var base = light ? "#dbe6f1" : "#27374b";
-        var corners = squareCorners(f, r, 0.002);
-        quad(corners, base);
-        if (lastMove && (lastMove.from === sq || lastMove.to === sq)) quad(squareCorners(f, r, 0.004), "rgba(255,206,102,0.18)");
-        if (inChk && sq === kingSq) quad(squareCorners(f, r, 0.005), "rgba(255,80,80,0.45)");
-        if (sq === selected) quad(squareCorners(f, r, 0.006), "rgba(55,208,160,0.45)");
-        var poly = corners.map(function (p) { return project(p); });
-        if (poly.every(Boolean)) quads.push({ sq: sq, poly: poly, depth: poly.reduce(function (a, p) { return a + p.z; }, 0) / 4 });
-      }
+  function drawSquares(pad) {
+    var s = (B.size - pad * 2) / 8;
+    for (var sq = 0; sq < 64; sq++) {
+      var c = colOf(sq), r = rowOf(sq);
+      var x = pad + c * s, y = pad + r * s;
+      var light = ((sq & 7) + (sq >> 3)) % 2 === 1;
+      ctx.fillStyle = light ? COL.light : COL.dark;
+      ctx.fillRect(x, y, s + 0.6, s + 0.6);
     }
+    B.grid = s;
+    B.pad = pad;
+  }
 
-    // legal-move markers
-    for (var i = 0; i < legalForSel.length; i++) {
-      var m = legalForSel[i];
-      if (m.from !== selected) continue;
-      var c = { x: cellX(E.fileOf(m.to)), z: cellZ(E.rankOf(m.to)) };
-      var p = project([c.x, 0.02, c.z]);
-      if (!p) continue;
-      var capture = state.board[m.to] !== "." || m.ep;
-      ctx.beginPath();
-      if (capture) {
-        ctx.arc(p.x, p.y, Math.max(3, p.s * 0.3), 0, Math.PI * 2);
-        ctx.strokeStyle = "rgba(255,110,110,0.9)";
-        ctx.lineWidth = Math.max(2, p.s * 0.06);
-        ctx.stroke();
-      } else {
-        ctx.arc(p.x, p.y, Math.max(2, p.s * 0.14), 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(55,208,160,0.85)";
-        ctx.fill();
-      }
-    }
+  function squareRect(sq) {
+    var s = B.grid, pad = B.pad;
+    return { x: pad + colOf(sq) * s, y: pad + rowOf(sq) * s, s: s };
+  }
 
-    // pieces, far to near, with the moving piece interpolated
-    var animPos = null;
-    if (anim) {
-      var k = Math.min(1, (performance.now() - anim.t0) / anim.dur);
-      var e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
-      animPos = {
-        sq: anim.toSq,
-        x: anim.fromX + (anim.toX - anim.fromX) * e,
-        z: anim.fromZ + (anim.toZ - anim.fromZ) * e,
-        lift: Math.sin(k * Math.PI) * 0.42
-      };
-      if (k >= 1) anim = null;
-    }
-    var list = [];
-    for (var s = 0; s < 64; s++) {
-      var piece = state.board[s];
-      if (piece === ".") continue;
-      var px = cellX(E.fileOf(s)), pz = cellZ(E.rankOf(s)), lift = 0;
-      if (animPos && animPos.sq === s) { px = animPos.x; pz = animPos.z; lift = animPos.lift; }
-      var pb = project([px, 0, pz]);
-      if (!pb) continue;
-      list.push({ piece: piece, x: px, z: pz, lift: lift, depth: pb.z });
-    }
-    list.sort(function (a, b) { return b.depth - a.depth; });
-    for (var k2 = 0; k2 < list.length; k2++) drawPiece(list[k2]);
-
-    // coordinates
-    ctx.font = Math.max(9, W * 0.028) + "px GT America, system-ui, sans-serif";
-    ctx.fillStyle = "rgba(255,255,255,0.42)";
+  function drawCoords() {
+    var s = B.grid, pad = B.pad;
+    ctx.font = Math.max(8, Math.round(s * 0.2)) + "px GT America, system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    var files = "abcdefgh";
-    for (f = 0; f < 8; f++) {
-      var pf = project([cellX(f), 0.01, 4.74]);
-      if (pf) ctx.fillText(files[f], pf.x, pf.y);
-      var prn = project([-4.74, 0.01, cellZ(f)]);
-      if (prn) ctx.fillText(String(f + 1), prn.x, prn.y);
+    for (var i = 0; i < 8; i++) {
+      var fileSq = i + (flipped ? 56 : 0);
+      var fileLight = (i + (flipped ? 7 : 0)) % 2 === 1;
+      var r = squareRect(fileSq);
+      ctx.fillStyle = fileLight ? COL.coordOnLight : COL.coordOnDark;
+      ctx.fillText(FILES[i], r.x + s * 0.84, r.y + s * 0.84);
+
+      var rank = i + 1;
+      var rankSq = (rank - 1) * 8 + (flipped ? 7 : 0);
+      var rankLight = ((rank - 1) + (flipped ? 7 : 0)) % 2 === 1;
+      var rr = squareRect(rankSq);
+      ctx.fillStyle = rankLight ? COL.coordOnLight : COL.coordOnDark;
+      ctx.fillText(String(rank), rr.x + s * 0.16, rr.y + s * 0.16);
     }
   }
 
-  function pointInPoly(x, y, poly) {
-    var inside = false;
-    for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-      var xi = poly[i].x, yi = poly[i].y, xj = poly[j].x, yj = poly[j].y;
-      if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) inside = !inside;
+  function drawHighlights() {
+    var r, s = B.grid;
+    if (lastMove) {
+      [lastMove.from, lastMove.to].forEach(function (sq) {
+        var q = squareRect(sq);
+        ctx.fillStyle = COL.last;
+        ctx.fillRect(q.x, q.y, s + 0.6, s + 0.6);
+      });
     }
-    return inside;
+    if (gameEnd || selected >= 0) {
+      var st = E.status(state);
+      if (st && st.check && !gameEnd) {
+        var ksq = E.kingSquare(state, state.turn);
+        if (ksq >= 0) {
+          var kq = squareRect(ksq);
+          var g = ctx.createRadialGradient(kq.x + s / 2, kq.y + s / 2, s * 0.1, kq.x + s / 2, kq.y + s / 2, s * 0.62);
+          g.addColorStop(0, COL.check);
+          g.addColorStop(1, "rgba(255,86,72,0)");
+          ctx.fillStyle = g;
+          ctx.fillRect(kq.x, kq.y, s, s);
+        }
+      }
+    }
+    if (selected >= 0) {
+      var q = squareRect(selected);
+      ctx.fillStyle = COL.sel;
+      ctx.fillRect(q.x, q.y, s + 0.6, s + 0.6);
+      ctx.strokeStyle = "rgba(255,236,170,.95)";
+      ctx.lineWidth = Math.max(2, s * 0.05);
+      ctx.strokeRect(q.x + ctx.lineWidth / 2, q.y + ctx.lineWidth / 2, s - ctx.lineWidth, s - ctx.lineWidth);
+    }
+    if (selected >= 0 && legalForSel.length) {
+      var seen = {};
+      for (var i = 0; i < legalForSel.length; i++) {
+        var to = legalForSel[i].to;
+        if (seen[to]) continue;
+        seen[to] = 1;
+        var t = squareRect(to);
+        var capture = state.board[to] !== "." || legalForSel[i].ep;
+        if (capture) {
+          ctx.beginPath();
+          ctx.arc(t.x + s / 2, t.y + s / 2, s * 0.42, 0, Math.PI * 2);
+          ctx.strokeStyle = "rgba(18,28,38,.42)";
+          ctx.lineWidth = Math.max(3, s * 0.09);
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.arc(t.x + s / 2, t.y + s / 2, s * 0.17, 0, Math.PI * 2);
+          ctx.fillStyle = COL.dot;
+          ctx.fill();
+        }
+      }
+    }
   }
 
-  function hitSquare(x, y) {
-    var best = -1, bestDepth = 1e9;
-    for (var i = 0; i < quads.length; i++) {
-      if (pointInPoly(x, y, quads[i].poly) && quads[i].depth < bestDepth) { bestDepth = quads[i].depth; best = quads[i].sq; }
-    }
-    return best;
+  function drawPiece(piece, x, y, size, alpha) {
+    var white = E.colorOf(piece) === "w";
+    var glyph = GLYPH[piece.toUpperCase()];
+    if (!glyph) return;
+    ctx.save();
+    if (alpha !== undefined) ctx.globalAlpha = alpha;
+    ctx.font = Math.round(size * 0.82) + "px 'DejaVu Sans', 'Noto Sans Symbols 2', 'Segoe UI Symbol', 'Apple Symbols', sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.shadowColor = "rgba(0,0,0,.42)";
+    ctx.shadowBlur = size * 0.1;
+    ctx.shadowOffsetY = size * 0.03;
+    ctx.fillStyle = white ? COL.whiteFill : COL.blackFill;
+    ctx.fillText(glyph, x, y + size * 0.02);
+    ctx.shadowColor = "rgba(0,0,0,0)";
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.lineWidth = Math.max(1, size * 0.028);
+    ctx.strokeStyle = white ? COL.whiteEdge : COL.blackEdge;
+    ctx.strokeText(glyph, x, y + size * 0.02);
+    ctx.restore();
   }
 
+  function drawPieces(skipSq) {
+    var s = B.grid;
+    for (var sq = 0; sq < 64; sq++) {
+      var p = state.board[sq];
+      if (p === "." || sq === skipSq) continue;
+      var q = squareRect(sq);
+      drawPiece(p, q.x + s / 2, q.y + s / 2, s);
+    }
+  }
+
+  function easeOut(t) { return 1 - Math.pow(1 - t, 3); }
+
+  function draw() {
+    if (!B.grid || canvas.clientWidth !== B.size) layout();
+    ctx.clearRect(0, 0, B.size, B.size);
+    var pad = drawFrame();
+    drawSquares(pad);
+    drawHighlights();
+    var moving = false;
+    if (anim) {
+      var t = (performance.now() - anim.t0) / anim.dur;
+      if (t >= 1) { anim = null; }
+      else {
+        moving = true;
+        var p = easeOut(t);
+        var a = squareRect(anim.from), b = squareRect(anim.to);
+        drawPieces(anim.to);
+        var s = B.grid;
+        drawPiece(anim.piece, a.x + (b.x - a.x) * p + s / 2, a.y + (b.y - a.y) * p + s / 2, s);
+      }
+    }
+    if (!moving) drawPieces(-1);
+    drawCoords();
+  }
+
+  // ---------- game flow ----------
   var FULL = { P: 8, N: 2, B: 2, R: 2, Q: 1, K: 1 };
   function renderCaptures() {
     var counts = { w: {}, b: {} };
@@ -475,10 +323,7 @@
     var st = E.status(state);
     var key = E.positionKey(state);
     repCount[key] = (repCount[key] || 0) + 1;
-    if (st.over) {
-      finish(st);
-      return;
-    }
+    if (st.over) { finish(st); return; }
     if (repCount[key] >= 3) { finish({ over: true, result: "repetition", winner: null }); return; }
     if (st.check) setStatus("كش على " + AR[state.turn] + "!", "warn");
     else setStatus("دور " + AR[state.turn] + " — المس القطعة واختار مكانها");
@@ -510,13 +355,14 @@
   }
 
   function applyMove(move) {
-    var before = state;
     var no = state.fullmove;
     var wasWhite = state.turn === "w";
     var text = E.notation(state, move);
     var label = no + ". " + (wasWhite ? "" : "… ") + text;
+    var mover = state.board[move.from];
     state = E.makeMove(state, move);
     lastMove = move;
+    anim = { from: move.from, to: move.to, piece: mover, t0: performance.now(), dur: 170 };
     logItems.unshift(label);
     if (logItems.length > 14) logItems.pop();
     renderLog();
@@ -527,7 +373,7 @@
     evaluate();
     dirty = true;
     if (!gameEnd) {
-      if (autoFlip && mode.kind === "pvp") cam.taz += Math.PI;
+      if (autoFlip && mode.kind === "pvp") flipped = !flipped;
       maybeBot();
     }
   }
@@ -565,60 +411,45 @@
     promoModal.hidden = false;
   }
 
-  function onTap(x, y) {
+  function selectable(sq) {
+    var p = state.board[sq];
+    return p !== "." && E.colorOf(p) === state.turn;
+  }
+
+  function onTap(sq) {
     if (gameEnd || pendingPromo || !started || thinking) return;
     if (mode.kind === "bot" && state.turn === "b") return;
-    var sq = hitSquare(x, y);
-    if (sq < 0) { selected = -1; legalForSel = []; return; }
+    if (sq < 0) { selected = -1; legalForSel = []; dirty = true; return; }
+    if (selected >= 0 && sq === selected) {
+      selected = -1; legalForSel = []; dirty = true;
+      setStatus("دور " + AR[state.turn] + " — المس القطعة واختار مكانها");
+      return;
+    }
     if (selected >= 0 && tryMove(selected, sq)) return;
-    var piece = state.board[sq];
-    if (piece !== "." && E.colorOf(piece) === state.turn) {
+    if (selectable(sq)) {
       selected = sq;
       legalForSel = E.legalMoves(state, state.turn).filter(function (m) { return m.from === sq; });
-      setStatus("اخترت " + sqName(sq) + " — المس المكان الجديد", null);
+      setStatus("اخترت " + squareName(sq) + " — المس المكان الجديد", null);
     } else {
       selected = -1;
       legalForSel = [];
       setStatus("دور " + AR[state.turn] + " — المس القطعة واختار مكانها");
     }
+    dirty = true;
   }
 
-  var ptr = { down: false, x: 0, y: 0, x0: 0, y0: 0, moved: false, t0: 0 };
   canvas.addEventListener("pointerdown", function (ev) {
-    ptr.down = true; ptr.moved = false; ptr.t0 = Date.now();
-    ptr.x = ptr.x0 = ev.clientX; ptr.y = ptr.y0 = ev.clientY;
-    canvas.setPointerCapture(ev.pointerId);
+    ev.preventDefault();
+    var rect = canvas.getBoundingClientRect();
+    var pad = B.pad || 0;
+    var px = ev.clientX - rect.left - pad;
+    var py = ev.clientY - rect.top - pad;
+    onTap(sqAt(px, py));
   });
-  canvas.addEventListener("pointermove", function (ev) {
-    if (!ptr.down) return;
-    var dx = ev.clientX - ptr.x, dy = ev.clientY - ptr.y;
-    ptr.x = ev.clientX; ptr.y = ev.clientY;
-    if (!ptr.moved && Math.hypot(ptr.x - ptr.x0, ptr.y - ptr.y0) > 7) ptr.moved = true;
-    if (ptr.moved) {
-      cam.taz -= dx * 0.0075;
-      cam.tel = Math.max(0.34, Math.min(1.48, cam.tel - dy * 0.005));
-    }
-  });
-  canvas.addEventListener("pointerup", function (ev) {
-    if (!ptr.down) return;
-    ptr.down = false;
-    if (!ptr.moved && Date.now() - ptr.t0 < 800) {
-      var rect = canvas.getBoundingClientRect();
-      dirty = true;
-      onTap(ev.clientX - rect.left, ev.clientY - rect.top);
-    }
-  });
-  canvas.addEventListener("pointercancel", function () { ptr.down = false; });
+  canvas.addEventListener("contextmenu", function (ev) { ev.preventDefault(); });
 
   document.getElementById("newGame").addEventListener("click", newGame);
   document.getElementById("endNew").addEventListener("click", newGame);
-  var topBtn = document.getElementById("viewBtn");
-  topBtn.addEventListener("click", function () {
-    if (cam.tel > 1.2) { cam.tel = 0.74; topBtn.textContent = "من فوق"; }
-    else { cam.tel = 1.34; topBtn.textContent = "من الجنب"; }
-  });
-  var camBtn = document.getElementById("camBtn");
-  if (camBtn) camBtn.addEventListener("click", function () { cam.taz = 0; cam.tel = cam.tel > 1.2 ? 1.46 : 1.12; });
 
   function maybeBot() {
     if (mode.kind !== "bot" || gameEnd || pendingPromo || !started) return;
@@ -643,6 +474,7 @@
       modeTag.hidden = false;
       modeTag.textContent = mode.kind === "bot" ? "الكمبيوتر: " + window.ChessAI.nameOf(mode.level) : "لاعبين";
     }
+    if (autoFlipBtn) autoFlipBtn.classList.toggle("is-on", autoFlip);
     newGame();
     setStatus(mode.kind === "bot" ? "انت الأبيض — ابدأ" : "الأبيض يبدأ — المس القطعة واختار مكانها", null);
     dirty = true;
@@ -666,7 +498,7 @@
       chooseMode(b.getAttribute("data-mode"), parseInt(b.getAttribute("data-level") || "0", 10));
     });
   }
-  if (flipBtn) flipBtn.addEventListener("click", function () { cam.taz += Math.PI; dirty = true; });
+  if (flipBtn) flipBtn.addEventListener("click", function () { flipped = !flipped; dirty = true; });
   if (autoFlipBtn) autoFlipBtn.addEventListener("click", function () {
     autoFlip = !autoFlip;
     autoFlipBtn.classList.toggle("is-on", autoFlip);
@@ -675,22 +507,22 @@
   var changeModeBtn = document.getElementById("changeMode");
   if (changeModeBtn) changeModeBtn.addEventListener("click", function () { if (modeModal) modeModal.hidden = false; });
 
-  window.addEventListener("resize", function () { resize(); dirty = true; });
-  window.addEventListener("orientationchange", function () { setTimeout(resize, 120); });
+  window.addEventListener("resize", function () { layout(); dirty = true; });
+  window.addEventListener("orientationchange", function () { setTimeout(layout, 150); });
+  if (window.ResizeObserver) {
+    try { new ResizeObserver(function () { layout(); }).observe(canvas.parentNode); } catch (e) {}
+  }
 
   function loop() {
-    var moving = Math.abs(cam.taz - cam.az) + Math.abs(cam.tel - cam.el) > 0.0008;
-    cam.az += (cam.taz - cam.az) * 0.18;
-    cam.el += (cam.tel - cam.el) * 0.18;
-    if (moving || anim || dirty) { draw(); dirty = false; }
+    if (dirty || anim) { draw(); dirty = false; }
     requestAnimationFrame(loop);
   }
 
-  resize();
+  layout();
   updateTurn();
   renderLog();
   renderCaptures();
-  setStatus("اسحب على اللوح تلفّه • المس القطعة وبعدين المس مكانها");
+  setStatus("المس القطعة وبعدين المس مكانها");
   requestAnimationFrame(loop);
 
   // debug / self-test surface
@@ -707,12 +539,47 @@
       }
       return false;
     },
+    tap: onTap,
     reset: newGame,
     mode: chooseMode,
+    flip: function () { flipped = !flipped; dirty = true; },
     autoflip: function () { autoFlip = !autoFlip; },
+    flipped: function () { return flipped; },
     thinking: function () { return thinking; },
-    end: function () { return gameEnd; }
+    end: function () { return gameEnd; },
+    size: function () { return { size: B.size, sq: B.grid, pad: B.pad }; },
+    squareCenter: function (name) {
+      var sq = E.sqFromName(name);
+      var r = canvas.getBoundingClientRect();
+      var q = squareRect(sq);
+      return { x: r.left + q.x + q.s / 2, y: r.top + q.y + q.s / 2 };
+    }
   };
+
+  if (location.hash === "#pvp") setTimeout(function () { chooseMode("pvp"); }, 60);
+  if (location.hash === "#bot") setTimeout(function () { chooseMode("bot", 3); }, 60);
+
+  if (location.hash === "#taptest") {
+    setTimeout(function () {
+      chooseMode("pvp");
+      function tap(name) {
+        var pt = window.chessApp.squareCenter(name);
+        canvas.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, clientX: pt.x, clientY: pt.y, bubbles: true, cancelable: true }));
+      }
+      tap("e2");
+      var selOk = selected === E.sqFromName("e2");
+      tap("e4");
+      var moved = state.board[E.sqFromName("e4")] === "P" && state.board[E.sqFromName("e2")] === ".";
+      window.chessApp.flip();
+      tap("e7");
+      var sel2 = selected === E.sqFromName("e7");
+      tap("e5");
+      var moved2 = state.board[E.sqFromName("e5")] === "p";
+      var ok = selOk && moved && sel2 && moved2;
+      document.title = "TAPTEST " + (ok ? "OK" : "FAIL") + " " + selOk + moved + sel2 + moved2;
+      console.log("[tap-autotest]", selOk, moved, sel2, moved2, E.toFEN(state));
+    }, 400);
+  }
 
   if (location.hash === "#bottest") {
     setTimeout(function () {

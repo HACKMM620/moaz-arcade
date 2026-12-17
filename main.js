@@ -13516,7 +13516,7 @@ Please change the parent <Route path="${parentPath}"> to <Route path="${parentPa
   ] });
   var offlineCards = [
     { id: "penalties", name: "\u0636\u0631\u0628\u0627\u062A \u0627\u0644\u062C\u0632\u0627\u0621", line: "\u062A\u0633\u062F\u062F \u0636\u062F \u0627\u0644\u0640AI\u060C \u0648\u0628\u0639\u062F\u0647\u0627 \u062A\u0642\u0641 \u0641\u064A \u0627\u0644\u062C\u0648\u0646 \u0648\u062A\u0635\u062F", icon: /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(BallIcon, {}), state: "play", tone: "green" },
-    { id: "chess", name: "\u0634\u0637\u0631\u0646\u062C", line: "\u0634\u0637\u0631\u0646\u062C 3D\u060C \u0627\u0644\u0642\u0637\u0639\u0629 \u0628\u062A\u062A\u062D\u0631\u0643 \u0642\u062F\u0627\u0645\u0643 \u0628\u062C\u0633\u0645\u0647\u0627", icon: /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(ChessIcon, {}), state: "soon", tone: "amber" },
+    { id: "chess", name: "\u0634\u0637\u0631\u0646\u062C", line: "\u0644\u0648\u062d \u0648\u0627\u0636\u062d\u060c \u0628\u0648\u062a \u0628\u0623\u0631\u0628\u0639 \u0645\u0633\u062a\u0648\u064a\u0627\u062a\u060c \u0648\u0644\u0627\u0639\u0628\u064a\u0646 \u0639\u0644\u0649 \u0646\u0641\u0633 \u0627\u0644\u0645\u0648\u0628\u0627\u064a\u0644", icon: /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(ChessIcon, {}), state: "soon", tone: "amber" },
     { id: "zombie", name: "\u0634\u0648\u062A\u0631 \u0627\u0644\u0632\u0648\u0645\u0628\u064A", line: "\u062E\u0631\u064A\u0637\u0629 \u0643\u0628\u064A\u0631\u0629 \u0648\u0645\u0628\u0627\u0646\u064A \u0641\u064A\u0647\u0627 \u0639\u064F\u062F\u062F \u0648\u0625\u0633\u0639\u0627\u0641\u0627\u062A", icon: /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(ZombieIcon, {}), state: "soon", tone: "red" }
   ];
   function App() {

@@ -120,8 +120,22 @@
     };
   }
 
-  function pushRoom() {
+  var roomTimer = null;
+  function pushRoom(immediate) {
     if (!app.isHost) { render(); return; }
+    if (roomTimer) {
+      if (!immediate) return;             // one flush covers everything in this window
+      clearTimeout(roomTimer);
+      roomTimer = null;
+    }
+    if (!immediate) {
+      roomTimer = setTimeout(function () { roomTimer = null; flushRoom(); }, 90);
+      return;
+    }
+    flushRoom();
+  }
+
+  function flushRoom() {
     var pub = publicRoom();
     Object.keys(app.conns).forEach(function (id) {
       var c = app.conns[id];
@@ -129,6 +143,36 @@
     });
     app.priv = privateFor(app.meId);
     render();
+  }
+
+  // A weak link drops the signalling socket long before the game notices.
+  // Try to bring it back a few times and say so on screen.
+  function watchPeer(peer) {
+    var lost = false;
+    peer.on("disconnected", function () {
+      lost = true;
+      setPill("الشبكة ضعيفة — بنحاول نرجع…", "bad");
+      var tries = 0;
+      (function again() {
+        if (!peer || peer.destroyed) return;
+        tries++;
+        try { peer.reconnect(); } catch (e) {}
+        setTimeout(function () {
+          if (peer.open) return;
+          if (tries < 4) again();
+          else {
+            setPill("الاتصال قطع", "bad");
+            showBanner("الشبكة قطعت ومش قادرين نرجّع الاتصال. اللعبة اللي في إيدك شغالة، بس مش هتوصل للباقي. اقفل الصفحة وافتحها تاني.");
+          }
+        }, 1200 * tries);
+      })();
+    });
+    peer.on("open", function () {
+      if (!lost) return;
+      lost = false;
+      setPill("رجع الاتصال", "ok");
+      hideBanner();
+    });
   }
 
   function createRoom() {
@@ -164,6 +208,7 @@
       }
     });
     app.peer.on("connection", function (conn) { hostAccept(conn); });
+    watchPeer(app.peer);
   }
 
   function hostAccept(conn) {
@@ -225,12 +270,15 @@
       });
       conn.on("data", guestOnData);
       conn.on("close", function () {
+        if (app.dead) return;
         app.dead = true;
-        setPill("الاتصال قطع", "bad");
-        showBanner("الاتصال قطع. المضيف قفل الغرفة أو الشبكة فصلت. ارجع للرئيسية وجرّب تاني.");
+        setPill("الشبكة ضعيفة — بنحاول نرجع…", "bad");
+        showBanner("الاتصال قطع. بنحاول نرجع الغرفة…");
         render();
+        retryJoin(1);
       });
     });
+    watchPeer(app.peer);
     app.peer.on("error", function (err) {
       if (err && err.type === "peer-unavailable") {
         setPill("مفيش غرفة", "bad");
@@ -241,6 +289,41 @@
       }
     });
   }
+
+  function retryJoin(attempt) {
+    if (!app.peer || app.peer.destroyed) return;
+    if (attempt > 2) {
+      app.dead = true;
+      setPill("الاتصال قطع", "bad");
+      showBanner("الاتصال قطع. المضيف قفل الغرفة أو الشبكة فصلت. ارجع للرئيسية وجرّب تاني.");
+      render();
+      return;
+    }
+    setTimeout(function () {
+      if (!app.peer || app.peer.destroyed) return;
+      var conn = app.peer.connect(PREFIX + app.code, { reliable: true });
+      app.conn = conn;
+      conn.on("open", function () {
+        app.dead = false;
+        setPill("متصل", "ok");
+        hideBanner();
+        conn.send({ t: "join", name: app.myName || "لاعب" });
+        render();
+      });
+      conn.on("data", guestOnData);
+      conn.on("close", function () {
+        if (app.dead) retryJoin(attempt + 1);
+      });
+    }, 800 * attempt);
+  }
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState !== "visible") return;
+    if (app.isHost || !app.peer || app.peer.destroyed || !app.code) return;
+    if (app.conn && app.conn.open) return;
+    app.dead = true;
+    retryJoin(1);
+  });
 
   function guestOnData(msg) {
     if (!msg || typeof msg !== "object") return;

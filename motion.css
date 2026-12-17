@@ -1,0 +1,82 @@
+/* motion.css — page changes and entrance motion for لمه.
+   Everything here is off when the device asks for reduced motion. */
+
+@media (prefers-reduced-motion: no-preference) {
+  html.m-in .arc,
+  html.m-in .ch,
+  html.m-in .zg,
+  html.m-in .on {
+    animation: m-page-in .26s cubic-bezier(.2, .85, .25, 1) both;
+  }
+  html.m-out .arc,
+  html.m-out .ch,
+  html.m-out .zg,
+  html.m-out .on {
+    animation: m-page-out .16s ease both;
+  }
+
+  /* the landing: heading first, then the choices, then the note */
+  html.m-in .arc-kicker,
+  html.m-in .arc-title,
+  html.m-in .arc-h1 { animation: m-rise .34s cubic-bezier(.2, .85, .25, 1) both; }
+  html.m-in .arc-sub { animation: m-rise .34s cubic-bezier(.2, .85, .25, 1) .05s both; }
+  html.m-in .arc-modes,
+  html.m-in .arc-grid,
+  html.m-in .arc-online { animation: m-rise .38s cubic-bezier(.2, .85, .25, 1) .09s both; }
+  html.m-in .arc-note { animation: m-fade .4s ease .16s both; }
+
+  /* cards answer a press */
+  .arc-card,
+  .arc-mode,
+  .arc-online-btn,
+  .ch-btn,
+  .ch-mode-btn,
+  .zg-btn {
+    transition: transform .14s ease, background .16s ease, border-color .16s ease, box-shadow .2s ease;
+  }
+  .arc-card.is-play:active,
+  .arc-mode:active,
+  .arc-online-btn.is-live:active,
+  .ch-btn:active,
+  .ch-mode-btn:active,
+  .zg-btn:active { transform: scale(.975); }
+
+  /* a soft sheen across a card while it is being pressed */
+  .arc-card,
+  .arc-mode { position: relative; overflow: hidden; }
+  .arc-card::after,
+  .arc-mode::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(115deg, transparent 35%, rgba(255, 255, 255, .07) 50%, transparent 65%);
+    transform: translateX(-120%);
+    opacity: 0;
+  }
+  .arc-card.is-play:active::after,
+  .arc-mode:active::after {
+    animation: m-sheen .5s ease both;
+  }
+}
+
+@keyframes m-page-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes m-page-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes m-rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes m-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes m-sheen {
+  0% { transform: translateX(-120%); opacity: 1; }
+  100% { transform: translateX(120%); opacity: 1; }
+}

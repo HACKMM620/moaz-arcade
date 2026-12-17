@@ -19,6 +19,11 @@
   var useBtn = document.getElementById("useBtn");
   var rotateEl = document.getElementById("rotate");
   var rotateSkip = document.getElementById("rotateSkip");
+  var reloadBtnEl = document.getElementById("reloadBtn");
+  var reloadBusy = false;
+  var aimHint = document.getElementById("aimHint");
+  var hintShown = false;
+  var zgEl = document.querySelector(".zg");
 
   var MAP_W = 64, MAP_H = 64;
   var map = new Uint8Array(MAP_W * MAP_H);
@@ -361,7 +366,7 @@
     player: { x: 32.5, y: 32.5, ang: 0, pitch: 0, hp: 100, ammo: 12, reserve: 60, weapon: "pistol", score: 0, kills: 0 },
     zombies: [], loot: [], crates: [], particles: [], nums: [], wave: 0, nextWaveIn: 0, running: false, over: false,
     lastShot: 0, reloading: 0, bob: 0, shake: 0, flash: 0, damage: 0, recoil: 0, reloadT: 0, nearCrate: null,
-    flowTimer: 0, rnd: mulberry32(1337), elapsed: 0
+    flowTimer: 0, rnd: mulberry32(1337), elapsed: 0, emptyT: 0
   };
 
   // ---------- world helpers, particles and effects ----------
@@ -563,6 +568,14 @@
 
   function hud() {
     var p = G.player;
+    if (reloadBtnEl) {
+      var busy = G.reloading > 0;
+      if (busy !== reloadBusy) {
+        reloadBusy = busy;
+        reloadBtnEl.classList.toggle("is-busy", busy);
+        reloadBtnEl.textContent = busy ? "بيعبّي…" : "تعبئة";
+      }
+    }
     hpFill.style.width = clamp(p.hp, 0, 100) + "%";
     hpText.textContent = ar(clamp(p.hp, 0, 100));
     ammoText.textContent = ar(p.ammo);
@@ -600,12 +613,17 @@
     G.zombies = []; G.loot = []; G.crates = []; G.particles = []; G.nums = [];
     G.wave = 0; G.nextWaveIn = 0.8; G.recoil = 0; G.reloadT = 0; G.nearCrate = null;
     G.running = true; G.over = false; G.reloading = 0; G.lastShot = 0;
-    G.elapsed = 0; G.flowTimer = 0;
+    G.elapsed = 0; G.flowTimer = 0; G.emptyT = 0;
     computeFlow(G.player.x, G.player.y);
     placeCrates(G.rnd);
     menu.hidden = true; overMenu.hidden = true;
     hud();
     msg("استعد…", 1600);
+    if (!hintShown && aimHint) {
+      hintShown = true;
+      aimHint.classList.add("is-on");
+      setTimeout(function () { aimHint.classList.remove("is-on"); }, 5200);
+    }
   }
 
   function spawnZombie(kind, spot) {
@@ -684,7 +702,7 @@
     var w = WEAPONS[p.weapon];
     if (G.elapsed - G.lastShot < w.rate) return;
     if (p.ammo <= 0) {
-      msg("المخزن فاضي — اضغط تعبئة", 1400);
+      msg("المخزن فاضي — بيعبّي…", 800);
       return;
     }
     G.lastShot = G.elapsed;
@@ -727,6 +745,14 @@
     G.reloading = 1.1;
     G.reloadT = 1.1;
     msg("بيعبّي…", 900);
+  }
+
+  function tapReload() {
+    var p = G.player, w = WEAPONS[p.weapon];
+    if (G.reloading > 0) return;
+    if (p.ammo >= w.mag) { msg("المخزن مليان", 900); return; }
+    if (p.reserve <= 0) { msg("مفيش ذخيرة احتياطية", 1100); return; }
+    reload();
   }
 
   function finishReload() {
@@ -1117,6 +1143,11 @@
     if (G.reloading > 0) {
       G.reloading -= dt;
       if (G.reloading <= 0) finishReload();
+    } else if (G.player.ammo <= 0 && G.player.reserve > 0) {
+      G.emptyT += dt;
+      if (G.emptyT > 0.18) { G.emptyT = 0; reload(); }
+    } else if (G.player.ammo > 0) {
+      G.emptyT = 0;
     }
     var fwd = 0, strafe = 0;
     if (keys.w) fwd += 1;
@@ -1214,30 +1245,82 @@
   stickEl.addEventListener("pointerup", stickEnd);
   stickEl.addEventListener("pointercancel", stickEnd);
 
-  var lookId = null;
-  view.addEventListener("pointerdown", function (ev) {
-    if (ev.clientX < window.innerWidth * 0.34) return;
-    lookId = ev.pointerId; look.active = true; look.dx = 0; look.dy = 0;
-    look.lastX = ev.clientX; look.lastY = ev.clientY;
-    view.setPointerCapture(ev.pointerId);
-  });
-  view.addEventListener("pointermove", function (ev) {
-    if (!look.active || ev.pointerId !== lookId) return;
-    look.dx += ev.clientX - (look.lastX || ev.clientX);
-    look.dy += ev.clientY - (look.lastY || ev.clientY);
+  // One finger aims and shoots: drag anywhere on the play area and the gun
+  // keeps firing while your finger is down. A second finger taps to reload,
+  // so nothing has to be lifted off the screen.
+  var aimId = null, press = null;
+
+  function inControl(t) {
+    return !!(t && t.closest && t.closest("#stick, .zg-btns, .zg-menu, .zg-rotate, .zg-back, a"));
+  }
+
+  function startAim(id, x, y) {
+    aimId = id;
+    look.active = true;
+    look.lastX = x;
+    look.lastY = y;
+    look.dx = 0;
+    look.dy = 0;
+    firing = true;
+  }
+
+  function endAim(ev) {
+    if (!look.active) return;
+    if (ev && ev.pointerId !== undefined && ev.pointerId !== aimId) return;
+    aimId = null;
+    look.active = false;
+    firing = false;
+  }
+
+  function onDown(ev) {
+    if (!G.running || G.over) return;
+    if (inControl(ev.target)) {
+      var btn = ev.target.closest && ev.target.closest(".zg-btns button");
+      if (btn) {
+        ev.preventDefault();
+        press = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, act: btn.getAttribute("data-act") };
+      }
+      return;
+    }
+    ev.preventDefault();
+    if (look.active && aimId !== null) { tapReload(); return; }
+    startAim(ev.pointerId, ev.clientX, ev.clientY);
+  }
+
+  function onMove(ev) {
+    if (press && ev.pointerId === press.id) {
+      if (Math.hypot(ev.clientX - press.x, ev.clientY - press.y) > 10) {
+        press = null;
+        startAim(ev.pointerId, ev.clientX, ev.clientY);
+      }
+      return;
+    }
+    if (!look.active || ev.pointerId !== aimId) return;
+    look.dx += ev.clientX - (look.lastX === undefined ? ev.clientX : look.lastX);
+    look.dy += ev.clientY - (look.lastY === undefined ? ev.clientY : look.lastY);
     look.lastX = ev.clientX;
     look.lastY = ev.clientY;
-  });
-  view.addEventListener("pointerup", function () { look.active = false; lookId = null; });
-  view.addEventListener("pointercancel", function () { look.active = false; lookId = null; });
+  }
 
-  var fireBtn = document.getElementById("fireBtn");
-  fireBtn.addEventListener("pointerdown", function (e) { e.preventDefault(); firing = true; });
-  fireBtn.addEventListener("pointerup", function () { firing = false; });
-  fireBtn.addEventListener("pointercancel", function () { firing = false; });
-  fireBtn.addEventListener("pointerleave", function () { firing = false; });
-  document.getElementById("reloadBtn").addEventListener("click", reload);
-  document.getElementById("useBtn").addEventListener("click", pickup);
+  function onUp(ev) {
+    if (press && ev.pointerId === press.id) {
+      var act = press.act;
+      press = null;
+      if (act === "reload") tapReload();
+      else if (act === "use") pickup();
+      return;
+    }
+    endAim(ev);
+  }
+
+  document.addEventListener("pointerdown", onDown, true);
+  document.addEventListener("pointermove", onMove, true);
+  document.addEventListener("pointerup", onUp, true);
+  document.addEventListener("pointercancel", function (ev) {
+    if (press && ev.pointerId === press.id) press = null;
+    endAim(ev);
+  }, true);
+  window.addEventListener("blur", function () { press = null; endAim(); });
   function isLandscape() { return window.innerWidth > window.innerHeight; }
   var rotateDismissed = false;
   function showRotate(on) { if (rotateEl) rotateEl.hidden = !on; }
@@ -1277,6 +1360,52 @@
   resize();
   requestAnimationFrame(loop);
   hud();
+
+  if (location.hash === "#touchtest") {
+    setTimeout(function () {
+      startGame();
+      function pe(type, x, y, id, target) {
+        var ev = new PointerEvent(type, { pointerId: id, clientX: x, clientY: y, bubbles: true, cancelable: true, pointerType: "touch", isPrimary: id === 11 });
+        (target || document).dispatchEvent(ev);
+        return ev;
+      }
+      var cx = Math.round(window.innerWidth * 0.7), cy = Math.round(window.innerHeight * 0.55);
+      var ang0 = G.player.ang;
+      pe("pointerdown", cx, cy, 11);
+      var aims = look.active === true;
+      var fires = firing === true;
+      pe("pointermove", cx + 90, cy, 11);
+      step(0.016);
+      var turned = Math.abs(G.player.ang - ang0) > 0.05;
+      var ammo0 = G.player.ammo;
+      for (var i = 0; i < 40; i++) step(0.03);
+      var shot = G.player.ammo < ammo0 || G.reloading > 0;
+      G.player.ammo = 1; G.player.reserve = 30; G.reloading = 0;
+      pe("pointerdown", cx - 120, cy - 60, 12);
+      var reloaded = G.reloading > 0;
+      var stillAiming = look.active === true && firing === true;
+      pe("pointerup", cx - 120, cy - 60, 12);
+      var aimKept = look.active === true;
+      pe("pointerup", cx + 90, cy, 11);
+      var released = firing === false;
+      G.reloading = 0; G.player.ammo = 12;
+      var btn = document.getElementById("reloadBtn");
+      var br = btn.getBoundingClientRect();
+      pe("pointerdown", br.left + br.width / 2, br.top + br.height / 2, 13, btn);
+      pe("pointermove", br.left + br.width / 2 - 60, br.top + br.height / 2 - 40, 13, document);
+      step(0.016);
+      var btnDragAims = look.active === true && G.reloading === 0;
+      pe("pointerup", br.left + br.width / 2 - 60, br.top + br.height / 2 - 40, 13, document);
+      G.player.ammo = 3; G.reloading = 0;
+      pe("pointerdown", br.left + br.width / 2, br.top + br.height / 2, 14, btn);
+      pe("pointerup", br.left + br.width / 2, br.top + br.height / 2, 14, btn);
+      var btnTapReloads = G.reloading > 0;
+      var all = [aims, fires, turned, shot, reloaded, stillAiming, aimKept, released, btnDragAims, btnTapReloads];
+      var ok = all.every(Boolean);
+      document.title = "TOUCHTEST " + (ok ? "OK" : "FAIL") + " " + all.map(function (v) { return v ? "1" : "0"; }).join("");
+      console.log("[touch-autotest]", all.join(","));
+    }, 500);
+  }
 
   window.__zg = {
     G: G, start: startGame, step: step, shoot: shoot, spawnZombie: spawnZombie, map: map, solid: solid,

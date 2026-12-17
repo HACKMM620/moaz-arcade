@@ -9,6 +9,7 @@
 <title>شطرنج — لمه</title>
 <link rel="stylesheet" href="main.css">
 <link rel="stylesheet" href="chess.css">
+<link rel="stylesheet" href="motion.css">
 </head>
 <body class="ch-body">
 <div class="ch">
@@ -20,25 +21,24 @@
   <div class="ch-main">
     <div class="ch-boardwrap">
       <div class="ch-caps" id="capsTop" aria-label="قطع الأسود المأكولة"></div>
-      <div class="ch-stage"><canvas id="board" aria-label="لوح الشطرنج ثلاثي الأبعاد"></canvas></div>
+      <div class="ch-stage"><canvas id="board" aria-label="لوح الشطرنج"></canvas></div>
       <div class="ch-caps" id="capsBot" aria-label="قطع الأبيض المأكولة"></div>
     </div>
     <aside class="ch-side">
-      <div class="ch-status" id="status">اسحب على اللوح تلفّه • المس القطعة وبعدين المس مكانها</div>
+      <div class="ch-status" id="status">المس القطعة وبعدين المس مكانها</div>
       <div class="ch-log" id="log"></div>
       <div class="ch-actions">
-        <button type="button" class="ch-btn" id="viewBtn">من فوق</button>
         <button type="button" class="ch-btn" id="flipBtn">اقلب اللوح</button>
         <button type="button" class="ch-btn" id="autoFlipBtn">القلب التلقائي</button>
         <button type="button" class="ch-btn" id="changeMode">الوضع</button>
       </div>
-      <p class="ch-tip">اسحب بإصبعك على اللوح تلفّه وتغيّر زاوية النظر، واضغط «من فوق» تشوفه من فوق.</p>
+      <p class="ch-tip">المس قطعتك، هتلاقي النقلات المتاحة ظاهرة، وبعدين المس المكان. «اقلب اللوح» بيخلي كل لاعب يشوف قطعه من ناحيته.</p>
     </aside>
   </div>
 </div>
 <div class="ch-modal" id="modeModal">
   <div class="ch-card ch-mode-card">
-    <p class="ch-kicker">شطرنج ثلاثي الأبعاد</p>
+    <p class="ch-kicker">شطرنج</p>
     <h2>اختار طريقة اللعب</h2>
     <button type="button" class="ch-mode-btn is-main" data-mode="pvp">
       <b>لاعبين على نفس الموبايل</b>
@@ -72,5 +72,6 @@
 <script src="chess-engine.js"></script>
 <script src="chess-ai.js"></script>
 <script src="chess.js"></script>
+<script src="motion.js"></script>
 </body>
 </html>

@@ -10,7 +10,8 @@ body.zg-body {
   overscroll-behavior: none;
   user-select: none;
 }
-.zg { position: fixed; inset: 0; direction: rtl; overflow: hidden; }
+.zg { position: fixed; inset: 0; direction: rtl; overflow: hidden; touch-action: none; }
+.zg * { touch-action: none; -webkit-user-select: none; user-select: none; }
 #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 .zg-vignette {
   position: absolute; inset: 0; pointer-events: none;
@@ -90,6 +91,17 @@ body.zg-body {
   display: flex; align-items: flex-end; justify-content: space-between;
   padding: 0 14px; pointer-events: none; direction: ltr;
 }
+@media (max-width: 480px) {
+  .zg-btns { flex-direction: column; align-items: flex-end; gap: 8px; }
+  .zg-stick { width: 104px; height: 104px; }
+  .zg-knob { width: 46px; height: 46px; margin: -23px 0 0 -23px; }
+}
+@media (max-height: 420px) {
+  .zg-btns { flex-direction: row; }
+  .zg-stick { width: 96px; height: 96px; }
+  .zg-btn-reload, .zg-btn-use { height: 54px; min-width: 74px; font-size: 13px; }
+  .zg-aimhint { bottom: calc(max(10px, env(safe-area-inset-bottom)) + 62px); font-size: 11px; }
+}
 .zg-stick {
   pointer-events: auto;
   width: 116px; height: 116px; border-radius: 50%;
@@ -113,15 +125,30 @@ body.zg-body {
   text-decoration: none;
 }
 .zg-btn:active { background: rgba(255,255,255,.18); }
-.zg-btn-fire {
-  width: 96px; height: 96px; border-radius: 50%; font-size: 15px; font-weight: 700;
-  background: radial-gradient(circle at 50% 35%, rgba(255,110,90,.9), rgba(150,30,20,.85));
-  border-color: rgba(255,150,120,.5);
-  box-shadow: 0 8px 26px rgba(180,40,30,.45);
+.zg-btn-reload, .zg-btn-use {
+  height: 64px; min-width: 84px; border-radius: 20px; font-size: 14px;
+  padding: 0 16px; font-weight: 600;
 }
-.zg-btn-fire:active { transform: scale(.95); }
-.zg-btn-reload { height: 62px; border-radius: 18px; }
-.zg-btn-use { height: 62px; border-radius: 18px; }
+.zg-btn-reload {
+  background: rgba(28,138,104,.82); border-color: rgba(55,208,160,.6);
+  box-shadow: 0 6px 20px rgba(16,80,60,.4);
+}
+.zg-btn-reload.is-busy { background: rgba(90,120,140,.55); border-color: rgba(255,255,255,.2); }
+.zg-btn-use.is-hot {
+  background: linear-gradient(180deg, #ffe08a, #d8b03a);
+  border-color: #ffe9a8; color: #1a1206; font-weight: 700;
+  box-shadow: 0 6px 18px rgba(216,176,58,.4);
+}
+
+/* one-finger aim hint, shown for a few seconds at the start of a run */
+.zg-aimhint {
+  position: absolute; right: 14px; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 84px);
+  max-width: 46%; padding: 8px 12px; border-radius: 12px;
+  background: rgba(8,14,20,.62); border: 1px solid rgba(255,255,255,.12);
+  color: rgba(255,255,255,.8); font-size: 12px; line-height: 1.5; text-align: center;
+  pointer-events: none; opacity: 0; transition: opacity .3s ease;
+}
+.zg-aimhint.is-on { opacity: 1; }
 .zg-menu {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   padding: 22px; background: rgba(4,7,11,.78); backdrop-filter: blur(8px); z-index: 10;
@@ -162,8 +189,4 @@ body.zg-body {
 }
 .zg-rotate-box p { margin: 0; font-size: 18px; font-weight: 700; color: #eef3f8; }
 .zg-rotate-box small { font-size: 12px; line-height: 1.75; color: rgba(255,255,255,.55); }
-.zg-btn.is-hot {
-  background: linear-gradient(180deg, #ffe08a, #d8b03a);
-  border-color: #ffe9a8; color: #1a1206; font-weight: 700;
-  box-shadow: 0 6px 18px rgba(216,176,58,.4);
-}
+

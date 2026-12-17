@@ -1,4 +1,4 @@
-/* chess.css — 3D chess page for أركيد معاذ */
+/* chess.css — 2D chess board for لمه (phones and tablets, both orientations) */
 html, body { height: 100%; }
 body.ch-body {
   margin: 0;
@@ -14,7 +14,7 @@ body.ch-body {
   inset: 0;
   display: flex;
   flex-direction: column;
-  padding: max(8px, env(safe-area-inset-top)) 10px max(8px, env(safe-area-inset-bottom));
+  padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
   box-sizing: border-box;
   direction: rtl;
 }
@@ -23,6 +23,10 @@ body.ch-body {
   align-items: center;
   gap: 8px;
   min-height: 44px;
+  width: 100%;
+  max-width: 1100px;
+  margin: 0 auto;
+  flex: 0 0 auto;
 }
 .ch-back {
   display: inline-flex;
@@ -45,12 +49,16 @@ body.ch-body {
   gap: 8px;
   font-size: 14px;
   color: rgba(255,255,255,.86);
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
 }
 .ch-dot {
   width: 14px; height: 14px; border-radius: 50%;
   background: #f4f7fb;
   box-shadow: 0 0 0 2px rgba(0,0,0,.45), 0 0 10px rgba(255,255,255,.25);
   transition: background .2s ease;
+  flex: 0 0 auto;
 }
 .ch-dot.is-black { background: #131b25; box-shadow: 0 0 0 2px rgba(255,255,255,.35); }
 .ch-btn {
@@ -62,23 +70,14 @@ body.ch-body {
   color: #eef3f8;
   font: inherit;
   font-size: 13px;
+  white-space: nowrap;
 }
 .ch-btn:active { background: rgba(255,255,255,.14); }
 .ch-btn.is-primary { background: #1c8a68; border-color: #37d0a0; color: #04120a; font-weight: 600; }
-.ch-caps {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-height: 22px;
-  font-size: 17px;
-  line-height: 1;
-  color: rgba(255,255,255,.5);
-  padding: 0 6px;
-  overflow: hidden;
-}
-.ch-caps.is-white { color: rgba(240,244,250,.85); }
+.ch-btn.is-on { background: rgba(55,208,160,.22); border-color: rgba(55,208,160,.55); color: #b9f7dd; }
+
 .ch-main {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   width: 100%;
   max-width: 560px;
@@ -92,61 +91,46 @@ body.ch-body {
   min-height: 0;
   display: flex;
   flex-direction: column;
+  align-items: center;
 }
+.ch-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+.ch-stage canvas {
+  display: block;
+  touch-action: none;
+  border-radius: 6px;
+}
+.ch-caps {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 20px;
+  font-size: 16px;
+  line-height: 1;
+  color: rgba(255,255,255,.5);
+  padding: 0 4px;
+  overflow: hidden;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.ch-caps.is-white { color: rgba(240,244,250,.85); }
 .ch-side {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-.ch-tip {
-  margin: 0;
-  font-size: 11px;
-  line-height: 1.7;
-  color: rgba(255,255,255,.34);
-  text-align: center;
-}
-.ch-stage {
-  flex: 1 1 auto;
-  position: relative;
-  min-height: 0;
-}
-.ch-top { width: 100%; max-width: 1100px; margin: 0 auto; }
-@media (min-width: 820px) {
-  .ch { padding-inline: 24px; }
-  .ch-main {
-    flex-direction: row;
-    align-items: stretch;
-    max-width: 1100px;
-    gap: 22px;
-  }
-  .ch-boardwrap { flex: 1 1 auto; }
-  .ch-side {
-    flex: 0 0 300px;
-    justify-content: center;
-    gap: 14px;
-  }
-  .ch-side .ch-status { font-size: 14px; text-align: start; }
-  .ch-log { flex-wrap: wrap; max-height: 168px; overflow-y: auto; }
-  .ch-actions { flex-direction: column; }
-  .ch-tip { text-align: start; }
-}
-.ch-stage canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  touch-action: none;
-  display: block;
-}
-.ch-bottom {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 4px;
+  flex: 0 0 auto;
+  min-width: 0;
 }
 .ch-status {
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 1.55;
   color: rgba(255,255,255,.6);
   text-align: center;
   min-height: 20px;
@@ -174,20 +158,68 @@ body.ch-body {
   font-variant-numeric: tabular-nums;
 }
 .ch-move.is-new { background: rgba(55,208,160,.16); color: #8ef0c4; }
-.ch-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.ch-actions .ch-btn { width: 100%; }
-.ch-btn.is-on { background: rgba(55,208,160,.22); border-color: rgba(55,208,160,.55); color: #b9f7dd; }
+.ch-actions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+.ch-actions .ch-btn { width: 100%; min-height: 44px; padding: 0 6px; }
+.ch-tip {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.7;
+  color: rgba(255,255,255,.34);
+  text-align: center;
+}
+
+/* tablet and any landscape screen: board beside the panel */
+@media (min-width: 700px) {
+  .ch { padding-inline: 18px; }
+  .ch-main {
+    flex-direction: row;
+    align-items: stretch;
+    max-width: 1100px;
+    gap: 18px;
+  }
+  .ch-boardwrap { flex: 1 1 auto; }
+  .ch-side {
+    flex: 0 0 290px;
+    justify-content: center;
+    gap: 12px;
+  }
+  .ch-side .ch-status { font-size: 14px; text-align: start; }
+  .ch-log { flex-wrap: wrap; max-height: 150px; overflow-y: auto; }
+  .ch-actions { grid-template-columns: 1fr 1fr; }
+  .ch-actions .ch-btn:last-child { grid-column: 1 / -1; }
+  .ch-tip { text-align: start; }
+}
+
+/* short screens (landscape phones): keep everything on one line */
+@media (max-height: 460px) {
+  .ch { padding-top: max(4px, env(safe-area-inset-top)); padding-bottom: max(4px, env(safe-area-inset-bottom)); }
+  .ch-top { min-height: 38px; }
+  .ch-back, .ch-btn { min-height: 34px; font-size: 12px; }
+  .ch-caps { min-height: 16px; font-size: 14px; }
+  .ch-status { font-size: 12px; min-height: 16px; }
+  .ch-log { min-height: 24px; max-height: 76px; }
+  .ch-move { font-size: 11px; padding: 3px 7px; }
+  .ch-actions .ch-btn { min-height: 38px; }
+  .ch-tip { display: none; }
+}
+
+/* the tip is a nicety; drop it when the phone screen is short */
+@media (max-height: 700px) and (max-width: 699px) {
+  .ch-tip { display: none; }
+}
+
 .ch-modal {
   position: fixed;
   inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  padding: 20px;
   background: rgba(3,6,10,.72);
   backdrop-filter: blur(6px);
   z-index: 20;
   direction: rtl;
+  overflow-y: auto;
 }
 .ch-modal[hidden] { display: none; }
 .ch-card {
@@ -195,6 +227,7 @@ body.ch-body {
   max-width: 340px;
   border-radius: 22px;
   padding: 20px;
+  margin: auto;
   background: #0e1620;
   border: 1px solid rgba(255,255,255,.09);
   box-shadow: 0 20px 60px rgba(0,0,0,.6);
@@ -202,6 +235,7 @@ body.ch-body {
   flex-direction: column;
   gap: 14px;
   text-align: center;
+  box-sizing: border-box;
 }
 .ch-card h2 { margin: 0; font-size: 18px; font-weight: 600; }
 .ch-card p { margin: 0; font-size: 13px; line-height: 1.7; color: rgba(255,255,255,.6); }
@@ -219,7 +253,6 @@ body.ch-body {
   justify-content: center;
   padding: 0;
 }
-.ch-promo button small { display: block; font-size: 10px; color: rgba(255,255,255,.55); }
 .ch-promo button:active { background: rgba(55,208,160,.2); }
 .ch-card .ch-btn { min-height: 46px; font-size: 15px; }
 
@@ -250,6 +283,7 @@ body.ch-body {
   color: #eef3f8;
   font: inherit;
   text-align: center;
+  min-height: 48px;
 }
 .ch-mode-btn b { font-size: 14px; font-weight: 600; }
 .ch-mode-btn small { font-size: 11px; color: rgba(255,255,255,.45); }
@@ -257,3 +291,21 @@ body.ch-body {
 .ch-mode-btn.is-main { background: linear-gradient(180deg, rgba(55,208,160,.22), rgba(55,208,160,.08)); border-color: rgba(55,208,160,.45); }
 .ch-levels { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .ch-levels .ch-mode-btn { padding: 9px 6px; }
+
+/* very short screens (landscape phones): the mode picker has to fit too */
+@media (max-height: 540px) {
+  .ch-modal { padding: 8px; }
+  .ch-card { padding: 12px 14px; gap: 7px; border-radius: 18px; }
+  .ch-card h2 { font-size: 15px; }
+  .ch-card p { font-size: 12px; line-height: 1.5; }
+  .ch-mode-card { max-width: 460px; }
+  .ch-mode-card h2 { font-size: 15px; }
+  .ch-kicker { font-size: 10px; }
+  .ch-mode-label { margin: 0; font-size: 11px; }
+  .ch-mode-btn { padding: 7px 10px; min-height: 40px; border-radius: 12px; }
+  .ch-mode-btn b { font-size: 13px; }
+  .ch-mode-btn small { display: none; }
+  .ch-levels { grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .ch-levels .ch-mode-btn { padding: 6px 4px; }
+  .ch-card .ch-btn { min-height: 40px; font-size: 14px; }
+}
