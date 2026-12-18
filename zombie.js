@@ -363,7 +363,8 @@
   };
 
   var G = {
-    player: { x: 32.5, y: 32.5, ang: 0, pitch: 0, hp: 100, ammo: 12, reserve: 60, weapon: "pistol", score: 0, kills: 0 },
+    player: { x: 32.5, y: 32.5, ang: 0, pitch: 0, hp: 100, ammo: 12, reserve: 60, weapon: "pistol", score: 0, kills: 0,
+      owned: ["pistol"], mags: { pistol: 12 } },
     zombies: [], loot: [], crates: [], particles: [], nums: [], wave: 0, nextWaveIn: 0, running: false, over: false,
     lastShot: 0, reloading: 0, bob: 0, shake: 0, flash: 0, damage: 0, recoil: 0, reloadT: 0, nearCrate: null,
     flowTimer: 0, rnd: mulberry32(1337), elapsed: 0, emptyT: 0
@@ -543,24 +544,29 @@
   }
 
   var W = 480, H = 300, zbuf = new Float32Array(1024);
+  // Always render at the screen's own size. Sharpness comes first: no
+  // downscaling, no area cap, no adaptive drop when a frame runs long.
   function resize() {
     var cw = view.clientWidth || window.innerWidth;
     var ch = view.clientHeight || window.innerHeight;
-    var scale = Math.min(1, Math.max(0.45, 480 / Math.max(cw, 1)));
-    W = Math.max(220, Math.round(cw * scale));
-    H = Math.max(160, Math.round(ch * scale));
-    var area = W * H;
-    if (area > 150000) {
-      var k = Math.sqrt(150000 / area);
-      W = Math.round(W * k);
-      H = Math.round(H * k);
-    }
+    W = Math.max(220, Math.round(cw));
+    H = Math.max(160, Math.round(ch));
     view.width = W; view.height = H;
     zbuf = new Float32Array(W + 4);
+    floorCanvas = null;
+    floorImg = null;
   }
 
-  function msg(text, ms) {
-    msgEl.textContent = text;
+  function bumpClass(el, cls, ms) {
+    if (!el) return;
+    el.classList.remove(cls);
+    void el.offsetWidth;
+    el.classList.add(cls);
+    clearTimeout(el["_bump_" + cls]);
+    el["_bump_" + cls] = setTimeout(function () { el.classList.remove(cls); }, ms || 480);
+  }
+
+  function msg(text, ms) {    msgEl.textContent = text;
     msgEl.classList.add("is-on");
     clearTimeout(msgEl._t);
     msgEl._t = setTimeout(function () { msgEl.classList.remove("is-on"); }, ms || 2200);
@@ -582,6 +588,7 @@
     reserveText.textContent = ar(p.reserve);
     waveText.textContent = ar(Math.max(1, G.wave));
     scoreText.textContent = ar(p.score);
+    renderSlots();
   }
 
   function startGame() {
@@ -609,7 +616,9 @@
       while (d2 < 14 && !solid((start.x + Math.cos(ang2) * d2) | 0, (start.y + Math.sin(ang2) * d2) | 0)) d2 += 0.5;
       if (d2 < nearD) { nearD = d2; nearAng = ang2; }
     }
-    G.player = { x: start.x, y: start.y, ang: nearAng, pitch: 0, hp: 100, ammo: 12, reserve: 60, weapon: "pistol", score: 0, kills: 0 };
+    G.player = { x: start.x, y: start.y, ang: nearAng, pitch: 0, hp: 100, ammo: 12, reserve: 60, weapon: "pistol", score: 0, kills: 0,
+      owned: ["pistol"], mags: { pistol: 12 } };
+    G.onTarget = null;
     G.zombies = []; G.loot = []; G.crates = []; G.particles = []; G.nums = [];
     G.wave = 0; G.nextWaveIn = 0.8; G.recoil = 0; G.reloadT = 0; G.nearCrate = null;
     G.running = true; G.over = false; G.reloading = 0; G.lastShot = 0;
@@ -641,6 +650,7 @@
 
   function startWave(n) {
     G.wave = n;
+    bumpClass(zgEl && zgEl.querySelector(".zg-wave"), "is-bump", 520);
     var count = Math.min(20, 3 + n * 2);
     var kinds = [];
     for (var i = 0; i < count; i++) {
@@ -698,7 +708,8 @@
   function shoot() {
     var p = G.player;
     if (!G.running || G.over) return;
-    if (G.reloading > 0) return;
+    // Firing is never blocked: a reload in progress or a crate being opened
+    // does not take the trigger away.
     var w = WEAPONS[p.weapon];
     if (G.elapsed - G.lastShot < w.rate) return;
     if (p.ammo <= 0) {
@@ -707,6 +718,7 @@
     }
     G.lastShot = G.elapsed;
     p.ammo--;
+    p.mags[p.weapon] = p.ammo;
     G.shake = Math.min(1, G.shake + (p.weapon === "shotgun" ? 0.9 : 0.35));
     G.flash = 1;
     G.recoil = Math.min(1, G.recoil + (p.weapon === "shotgun" ? 1 : 0.55));
@@ -760,7 +772,50 @@
     var need = w.mag - p.ammo;
     var take = Math.min(need, p.reserve);
     p.ammo += take; p.reserve -= take;
+    p.mags[p.weapon] = p.ammo;
     hud();
+  }
+
+  // ---------- weapon slots ----------
+  var slotsEl = document.getElementById("slots");
+  var SLOT_ICON = { pistol: "🔫", shotgun: "💥", rifle: "🎯" };
+
+  function ownWeapon(key) {
+    var p = G.player;
+    if (p.owned.indexOf(key) < 0) {
+      p.owned.push(key);
+      p.mags[key] = WEAPONS[key].mag;
+      if (slotsEl) {
+        var el = slotsEl.querySelector('[data-w="' + key + '"]');
+        if (el) el.classList.add("is-new");
+      }
+    }
+  }
+
+  function switchWeapon(key) {
+    var p = G.player;
+    if (!WEAPONS[key] || p.owned.indexOf(key) < 0) return;
+    if (key === p.weapon) return;
+    p.mags[p.weapon] = p.ammo;
+    p.weapon = key;
+    p.ammo = p.mags[key] != null ? p.mags[key] : WEAPONS[key].mag;
+    G.reloading = 0;
+    msg("خدت " + WEAPONS[key].name, 900);
+    hud();
+  }
+
+  function renderSlots() {
+    if (!slotsEl) return;
+    var p = G.player;
+    slotsEl.innerHTML = p.owned.map(function (k, i) {
+      var w = WEAPONS[k];
+      var mag = k === p.weapon ? p.ammo : (p.mags[k] != null ? p.mags[k] : w.mag);
+      return '<button type="button" class="zg-slot' + (k === p.weapon ? " is-on" : "") + '" data-w="' + k + '" data-act="weapon" aria-label="' + w.name + '">' +
+        '<span class="zg-slot-n">' + ar(i + 1) + "</span>" +
+        '<span class="zg-slot-ic">' + (SLOT_ICON[k] || "🔫") + "</span>" +
+        '<span class="zg-slot-mag">' + ar(mag) + "</span>" +
+        "</button>";
+    }).join("");
   }
 
   function pickup() {
@@ -775,8 +830,8 @@
     var item = G.loot.splice(best, 1)[0];
     if (item.type === "ammo") { p.reserve += 24; msg("ذخيرة +٢٤", 1200); }
     else if (item.type === "health") { p.hp = Math.min(100, p.hp + 30); msg("صحة +٣٠", 1200); }
-    else if (item.type === "shotgun") { p.weapon = "shotgun"; p.ammo = WEAPONS.shotgun.mag; msg("خدت الشوزن", 1400); }
-    else { p.weapon = "rifle"; p.ammo = WEAPONS.rifle.mag; msg("خدت الرشاش", 1400); }
+    else if (item.type === "shotgun") { ownWeapon("shotgun"); switchWeapon("shotgun"); msg("خدت الشوزن — بدّل من خانة الأسلحة", 1600); }
+    else { ownWeapon("rifle"); switchWeapon("rifle"); msg("خدت الرشاش — بدّل من خانة الأسلحة", 1600); }
     hud();
   }
 
@@ -788,8 +843,8 @@
         var item = G.loot.splice(i, 1)[0];
         if (item.type === "ammo") { p.reserve += 24; msg("ذخيرة +٢٤", 900); }
         else if (item.type === "health") { p.hp = Math.min(100, p.hp + 30); msg("صحة +٣٠", 900); }
-        else if (item.type === "shotgun") { p.weapon = "shotgun"; p.ammo = WEAPONS.shotgun.mag; msg("خدت الشوزن", 1200); }
-        else { p.weapon = "rifle"; p.ammo = WEAPONS.rifle.mag; msg("خدت الرشاش", 1200); }
+        else if (item.type === "shotgun") { ownWeapon("shotgun"); switchWeapon("shotgun"); msg("خدت الشوزن", 1200); }
+        else { ownWeapon("rifle"); switchWeapon("rifle"); msg("خدت الرشاش", 1200); }
         hud();
       }
     }
@@ -854,6 +909,7 @@
           z.cd = 1.1;
           p.hp -= z.dmg;
           G.damage = 1;
+          bumpClass(zgEl && zgEl.querySelector(".zg-vignette"), "is-hit", 460);
           G.shake = Math.min(1, G.shake + 0.5);
           if (p.hp <= 0) { p.hp = 0; gameOver(); }
           hud();
@@ -893,13 +949,12 @@
   }
 
   var floorCanvas = null, floorCtx = null, floorImg = null;
-  var slowFrames = 0, lowRes = false;
 
   function drawFloor(horizon) {
     var top = Math.max(0, Math.floor(horizon));
     var rows = H - top;
     if (rows <= 2) return;
-    var fw = Math.max(1, Math.round(lowRes ? W * 0.6 : W)), fh = Math.max(1, Math.round(lowRes ? rows / 3 : rows / 2));
+    var fw = Math.max(1, Math.round(W)), fh = Math.max(1, Math.round(rows / 2));
     if (!floorCanvas) {
       floorCanvas = document.createElement("canvas");
       floorCtx = floorCanvas.getContext("2d");
@@ -1162,7 +1217,13 @@
     if (look.dy) { G.player.pitch = clamp(G.player.pitch - look.dy * 0.85, -H * 0.42, H * 0.42); look.dy = 0; }
     if (keys.arrowup) G.player.pitch = clamp(G.player.pitch + 150 * dt, -H * 0.42, H * 0.42);
     if (keys.arrowdown) G.player.pitch = clamp(G.player.pitch - 150 * dt, -H * 0.42, H * 0.42);
-    if (firing) shoot();
+    // Fire by itself whenever the crosshair is on a zombie; dragging still aims.
+    var aimedAt = castHit(G.player.ang, WEAPONS[G.player.weapon].range);
+    if (aimedAt !== G.onTarget) {
+      G.onTarget = aimedAt;
+      if (cross) cross.classList.toggle("is-target", !!aimedAt);
+    }
+    if (firing || aimedAt) shoot();
     G.flowTimer -= dt;
     if (G.flowTimer <= 0) { G.flowTimer = 0.4; computeFlow(G.player.x, G.player.y); }
     updateZombies(dt);
@@ -1195,13 +1256,8 @@
     last = ts;
     step(dt);
     if (G.running) {
-      var t0 = performance.now();
       render();
       drawMinimap();
-      var cost = performance.now() - t0;
-      frameMs = frameMs * 0.9 + cost * 0.1;
-      if (frameMs > 22 && !lowRes) { slowFrames++; if (slowFrames > 40) lowRes = true; }
-      else if (slowFrames > 0 && frameMs < 12) slowFrames = 0;
     }
     requestAnimationFrame(loop);
   }
@@ -1214,6 +1270,7 @@
     if (k === " " || k === "spacebar") { firing = true; e.preventDefault(); }
     if (k === "r") reload();
     if (k === "e") pickup();
+    if (k === "1" || k === "2" || k === "3") switchWeapon(G.player.owned[+k - 1]);
   });
   window.addEventListener("keyup", function (e) {
     var k = e.key.toLowerCase();
@@ -1251,7 +1308,7 @@
   var aimId = null, press = null;
 
   function inControl(t) {
-    return !!(t && t.closest && t.closest("#stick, .zg-btns, .zg-menu, .zg-rotate, .zg-back, a"));
+    return !!(t && t.closest && t.closest("#stick, .zg-btns, .zg-slots, .zg-menu, .zg-rotate, .zg-back, a"));
   }
 
   function startAim(id, x, y) {
@@ -1275,6 +1332,8 @@
   function onDown(ev) {
     if (!G.running || G.over) return;
     if (inControl(ev.target)) {
+      var slot = ev.target.closest && ev.target.closest("[data-act=weapon]");
+      if (slot) { ev.preventDefault(); switchWeapon(slot.getAttribute("data-w")); return; }
       var btn = ev.target.closest && ev.target.closest(".zg-btns button");
       if (btn) {
         ev.preventDefault();
