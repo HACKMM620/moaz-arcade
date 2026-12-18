@@ -145,7 +145,8 @@
     peer: null, conn: null, conns: {}, isHost: false, code: "",
     meId: "", myName: "", room: null, priv: null, g: null,
     chat: [], screen: "home", dead: false, chatDraft: "", chessSel: null, muted: false,
-    cid: "", gone: {}, tries: 0, rejoinTimer: 0
+    cid: "", gone: {}, tries: 0, rejoinTimer: 0,
+    tab: "create", roomName: "", drafts: {}, hashDone: false
   };
 
   function esc(s) {
@@ -251,7 +252,7 @@
   function publicRoom() {
     if (!app.room) return null;
     return {
-      code: app.room.code, hostId: app.room.hostId, game: app.room.game,
+      code: app.room.code, name: app.room.name || "", hostId: app.room.hostId, game: app.room.game,
       started: app.room.started, players: app.room.players,
       state: app.room.started ? publicState() : null
     };
@@ -283,6 +284,7 @@
       if (c && c.open) { try { c.send({ t: "room", room: pub, me: privateFor(id) }); } catch (e) {} }
     });
     app.priv = privateFor(app.meId);
+    if (app.isHost) nearAnnounce();
     render();
   }
 
@@ -347,10 +349,381 @@
     setPill("النت فصل — بنستنى يرجع", "bad");
   });
 
+  /* ---- غرف جنبك ----------------------------------------------------------
+     مفيش لستة غرف على أي سيرفر، ومفيش طريقة تسأل سيرفر الغرف "مين موجود".
+     فبنعمل نقطة تجمّع واحدة لكل شبكة: أول جهاز يفتح الصفحة على الشبكة دي
+     بيحجز اسم lamh-arcade-near-<بصمة عنوانك العام> على نفس سيرفر الغرف اللي
+     الغرف بتستخدمه، وأي جهاز تاني على نفس الشبكة بيلاقي الاسم ده ويبعتله
+     اسم غرفته. اللي بيقول "جنبك" هو عنوان الإنترنت العام: تليفونين على نفس
+     الواي فاي بيخرجوا بنفس العنوان، فالغرفة بتظهر للتاني من غير كود ومن غير
+     ما نطلب أي إذن أو حساب جديد. */
+  var near = {
+    on: false, isBeacon: false, peer: null, cpeer: null, link: null,
+    rooms: {}, listeners: [], own: null, timer: 0, retryTimer: 0, pending: false,
+    sig: "", sigAt: 0,
+    net: { key: "", tag: "", ip: "", priv: "", at: 0, running: false, waiters: [] }
+  };
+
+  function hash36(s) {
+    var h = 5381;
+    for (var i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+    return h.toString(36);
+  }
+
+  function nearBeaconId() { return PREFIX + "near-" + near.net.key; }
+
+  function flushNetWaiters() {
+    var w = near.net.waiters.slice();
+    near.net.waiters = [];
+    w.forEach(function (f) { try { f(near.net); } catch (e) {} });
+  }
+
+  /* عنوان الجهاز العام (srflx) هو المفتاح. العنوان المحلي (host) بيتسجل
+     كعلامة زيادة بس، عشان كروم بيخفي العنوان المحلي ورا .local في متصفحات
+     كتير — فمش بنبني عليه. */
+  function resolveNet(cb) {
+    if (cb) near.net.waiters.push(cb);
+    if (near.net.key && Date.now() - near.net.at < 600000) { flushNetWaiters(); return; }
+    if (near.net.running) return;
+    if (!window.RTCPeerConnection) { flushNetWaiters(); return; }
+    near.net.running = true;
+    near.net.ip = ""; near.net.priv = "";
+    var pc = null, done = false, srflxAt = 0;
+    function finish() {
+      if (done) return;
+      done = true;
+      near.net.running = false;
+      try { if (pc) pc.close(); } catch (e) {}
+      near.net.at = Date.now();
+      near.net.key = near.net.ip ? "n" + hash36(near.net.ip) : "";
+      near.net.tag = near.net.priv ? "t" + hash36(near.net.priv.split(".").slice(0, 3).join(".")) : "";
+      flushNetWaiters();
+    }
+    try { pc = new RTCPeerConnection({ iceServers: ICE.iceServers }); } catch (e) { finish(); return; }
+    pc.onicecandidate = function (ev) {
+      var c = ev.candidate;
+      if (!c) return finish();
+      var parts = (c.candidate || "").split(" ");
+      var addr = parts[4] || "";
+      var typ = parts[7] || "";
+      var ipv4 = /^\d+\.\d+\.\d+\.\d+$/.test(addr);
+      if (typ === "srflx" && ipv4 && !near.net.ip) {
+        near.net.ip = addr;
+        if (!srflxAt) { srflxAt = Date.now(); setTimeout(finish, 800); }
+      } else if (typ === "host" && ipv4 && !near.net.priv && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(addr)) {
+        near.net.priv = addr;
+      }
+    };
+    try {
+      pc.createDataChannel("near");
+      pc.createOffer().then(function (o) { return pc.setLocalDescription(o); }).catch(function () {});
+    } catch (e) { finish(); return; }
+    setTimeout(finish, 5000);
+  }
+
+  function nearOn() {
+    if (near.on) return;
+    near.on = true;
+    if (!near.timer) near.timer = setInterval(nearTick, 6000);
+    resolveNet(function () {
+      if (!near.on) return;
+      renderNearList();
+      if (!near.isBeacon && !(near.link && near.link.open)) nearCycle();
+    });
+  }
+
+  function nearOff() {
+    if (!near.on && !near.peer && !near.cpeer) return;
+    near.on = false;
+    if (near.timer) { clearInterval(near.timer); near.timer = 0; }
+    if (near.retryTimer) { clearTimeout(near.retryTimer); near.retryTimer = 0; }
+    nearDrop();
+    near.rooms = {};
+    near.listeners = [];
+    near.own = null;
+  }
+
+  function nearDrop() {
+    near.isBeacon = false;
+    near.listeners = [];
+    if (near.link) { try { near.link.close(); } catch (e) {} near.link = null; }
+    if (near.peer) { try { near.peer.destroy(); } catch (e) {} near.peer = null; }
+    if (near.cpeer) { try { near.cpeer.destroy(); } catch (e) {} near.cpeer = null; }
+    near.pending = false;
+  }
+
+  function nearCycle() {
+    if (!near.on || !near.net.key || near.isBeacon) return;
+    if (near.link && near.link.open) return;
+    nearDrop();
+    nearClaim();
+  }
+
+  // نحاول نحجز اسم الشبكة. لو محجوز (فيه جهاز تاني سبقنا) بنبقى احنا اللي
+  // بنتصل بيه. لو الاسم محجوز وجهاز ميت (حصل قبل كده بعد قطع)، الاتصال
+  // بيفشل ونرجع نحاول نحجزه تاني.
+  function nearClaim() {
+    if (!near.on || !near.net.key || near.isBeacon || near.peer) return;
+    var p;
+    try { p = new Peer(nearBeaconId(), { config: ICE }); } catch (e) { nearLater(4000); return; }
+    near.peer = p;
+    near.pending = true;
+    var settled = false;
+    p.on("open", function () {
+      if (settled) return;
+      settled = true;
+      near.pending = false;
+      if (!near.on) { try { p.destroy(); } catch (e) {} return; }
+      near.isBeacon = true;
+      nearBroadcast();
+      renderNearList();
+    });
+    p.on("connection", function (conn) { if (near.isBeacon) beaconAccept(conn); });
+    p.on("error", function (err) {
+      var t = err && err.type;
+      if (t === "unavailable-id") {
+        if (settled) return;
+        settled = true;
+        near.pending = false;
+        if (near.peer === p) near.peer = null;
+        try { p.destroy(); } catch (e) {}
+        nearJoinBeacon();
+        return;
+      }
+      if (t === "network" || t === "server-error" || t === "socket-error") {
+        settled = true;
+        near.pending = false;
+        if (near.peer === p) near.peer = null;
+        try { p.destroy(); } catch (e) {}
+        nearLater(5000);
+      }
+    });
+    p.on("disconnected", function () {
+      if (near.isBeacon && near.peer === p) { try { p.reconnect(); } catch (e) {} }
+    });
+    setTimeout(function () {
+      if (settled) return;
+      settled = true;
+      near.pending = false;
+      if (near.peer === p) near.peer = null;
+      try { p.destroy(); } catch (e) {}
+      nearLater(3000);
+    }, 12000);
+  }
+
+  function nearJoinBeacon() {
+    if (!near.on || !near.net.key || near.isBeacon) return;
+    if (!near.cpeer) {
+      try { near.cpeer = new Peer(null, { config: ICE }); } catch (e) { nearLater(4000); return; }
+      near.cpeer.on("open", function () { nearDial(); });
+      near.cpeer.on("disconnected", function () { try { near.cpeer.reconnect(); } catch (e) {} });
+      near.cpeer.on("error", function () {});
+    } else if (near.cpeer.open) {
+      nearDial();
+    }
+  }
+
+  function nearDial() {
+    if (!near.on || near.isBeacon || !near.cpeer || near.cpeer.destroyed) return;
+    if (near.link && near.link.open) return;
+    var conn;
+    try { conn = near.cpeer.connect(nearBeaconId(), { reliable: true }); }
+    catch (e) { nearLater(4000); return; }
+    near.link = conn;
+    var opened = false;
+    conn.on("open", function () {
+      opened = true;
+      near.sig = "";
+      nearReg();
+    });
+    conn.on("data", function (msg) { nearData(msg); });
+    conn.on("close", function () {
+      if (near.link === conn) near.link = null;
+      if (!near.on || near.isBeacon) return;
+      near.rooms = {};
+      renderNearList();
+      nearLater(opened ? 2000 : 3000);
+    });
+    conn.on("error", function () {
+      if (near.link === conn) near.link = null;
+      if (near.on) nearLater(3000);
+    });
+    setTimeout(function () {
+      if (opened || near.link !== conn) return;
+      near.link = null;
+      try { conn.close(); } catch (e) {}
+      nearLater(3000);
+    }, 9000);
+  }
+
+  function nearLater(ms) {
+    if (!near.on || near.retryTimer) return;
+    near.retryTimer = setTimeout(function () {
+      near.retryTimer = 0;
+      nearCycle();
+    }, ms + Math.floor(Math.random() * 1500));
+  }
+
+  function nearTick() {
+    if (!near.on) return;
+    if (near.isBeacon) {
+      var now = Date.now(), changed = false;
+      Object.keys(near.rooms).forEach(function (k) {
+        var r = near.rooms[k];
+        if (!r || now - (r.ts || 0) > 25000) { delete near.rooms[k]; changed = true; }
+      });
+      if (changed || near.own) nearBroadcast();
+      return;
+    }
+    if (near.link && near.link.open) { nearReg(); return; }
+    if (near.retryTimer || near.pending) return;
+    nearLater(1200);
+  }
+
+  function nearReg() {
+    if (!near.link || !near.link.open) return;
+    if (near.own) { try { near.link.send({ t: "near-reg", room: near.own }); } catch (e) {} }
+    try { near.link.send({ t: "near-ask" }); } catch (e) {}
+  }
+
+  function nearData(msg) {
+    if (!msg || typeof msg !== "object" || msg.t !== "near") return;
+    var next = {};
+    (msg.rooms || []).forEach(function (r) {
+      if (!r || !r.code) return;
+      if (app.code && r.code === app.code) return;   // غرفتي انا، مش بعرضها لنفسي
+      next[r.code] = r;
+    });
+    near.rooms = next;
+    renderNearList();
+  }
+
+  function nearListFor() {
+    var out = [];
+    if (near.own) out.push(near.own);
+    Object.keys(near.rooms).forEach(function (k) {
+      var r = near.rooms[k];
+      if (!r || !r.code) return;
+      if (near.own && r.code === near.own.code) return;
+      out.push(r);
+    });
+    return out.slice(0, 24);
+  }
+
+  function sendNear(conn) {
+    if (!conn || !conn.open) return;
+    try { conn.send({ t: "near", rooms: nearListFor() }); } catch (e) {}
+  }
+
+  function nearBroadcast() {
+    if (!near.isBeacon) return;
+    near.listeners.forEach(function (c) { sendNear(c); });
+  }
+
+  function beaconAccept(conn) {
+    if (near.listeners.length > 24) { try { conn.close(); } catch (e) {} return; }
+    near.listeners.push(conn);
+    conn.on("data", function (msg) {
+      if (!msg || typeof msg !== "object") return;
+      if (msg.t === "near-reg" && msg.room && msg.room.code) {
+        var r = msg.room;
+        near.rooms[String(r.code).slice(0, 6)] = {
+          code: String(r.code).slice(0, 6),
+          name: String(r.name || "").slice(0, 30),
+          host: String(r.host || "").slice(0, 18),
+          players: Math.max(1, Math.min(10, parseInt(r.players, 10) || 1)),
+          game: String(r.game || "").slice(0, 12),
+          tag: String(r.tag || "").slice(0, 16),
+          ts: Date.now()
+        };
+        nearBroadcast();
+      } else if (msg.t === "near-del") {
+        delete near.rooms[String(msg.code || "").slice(0, 6)];
+        nearBroadcast();
+      } else if (msg.t === "near-ask") {
+        sendNear(conn);
+      }
+    });
+    conn.on("close", function () {
+      var i = near.listeners.indexOf(conn);
+      if (i >= 0) near.listeners.splice(i, 1);
+    });
+    conn.on("error", function () {});
+    sendNear(conn);
+  }
+
+  // المضيف بيعلن غرفته للشبكة. بيتنادى كتير، فبنبعت بس لما اللي بيتغير فعلاً.
+  function nearAnnounce() {
+    if (!app.isHost || !app.room) { near.own = null; return; }
+    var players = app.room.players.filter(function (p) { return p.connected; }).length;
+    near.own = {
+      code: app.room.code,
+      name: app.room.name || ("غرفة " + app.room.code),
+      host: app.myName || "",
+      players: players,
+      game: app.room.game || "",
+      tag: near.net.tag || "",
+      ts: Date.now()
+    };
+    if (near.isBeacon) { nearBroadcast(); renderNearList(); return; }
+    var sig = near.own.code + "|" + near.own.name + "|" + near.own.host + "|" + near.own.players + "|" + near.own.game;
+    if (sig === near.sig && Date.now() - near.sigAt < 5000) return;
+    near.sig = sig;
+    near.sigAt = Date.now();
+    nearReg();
+  }
+
+  function nearUnannounce(code) {
+    near.own = null;
+    near.sig = "";
+    if (near.isBeacon) { nearBroadcast(); return; }
+    if (near.link && near.link.open && code) { try { near.link.send({ t: "near-del", code: code }); } catch (e) {} }
+  }
+
+  function draft(id, dflt) {
+    var v = app.drafts[id];
+    return v == null ? (dflt || "") : v;
+  }
+
+  function nearBlock() {
+    return '<div class="on-near-wrap"><h3 class="on-near-title">غرف جنبك</h3><div id="nearList"></div></div>';
+  }
+
+  function renderNearList() {
+    var el = document.getElementById("nearList");
+    if (!el) return;
+    var rooms = [];
+    Object.keys(near.rooms).forEach(function (k) {
+      var r = near.rooms[k];
+      if (r && r.code && r.code !== app.code) rooms.push(r);
+    });
+    rooms.sort(function (a, b) { return (b.players || 0) - (a.players || 0); });
+    if (!rooms.length) {
+      el.innerHTML = '<p class="on-note">' +
+        (near.net.key
+          ? "مفيش غرف جنبك دلوقتي. أول ما حد يعمل غرفة على نفس الشبكة، اسم الغرفة هيظهر هنا لوحده."
+          : "بندوّر على الشبكة… الغرف بتظهر هنا لو التليفونين على نفس الواي فاي.") +
+        "</p>";
+      return;
+    }
+    var html = '<div class="on-near">';
+    rooms.forEach(function (r) {
+      html += '<button type="button" class="on-near-row" data-act="nearjoin" data-val="' + esc(r.code) + '">' +
+        '<span class="on-near-name">' + esc(r.name || ("غرفة " + r.code)) +
+          '<span class="on-near-meta">' + esc(r.host || "صاحبك") + " · " + (r.players || 1) + " لاعب · كود " + esc(r.code) + "</span>" +
+        "</span>" +
+        '<span class="on-near-go">دخول</span>' +
+      "</button>";
+    });
+    el.innerHTML = html + "</div>";
+  }
+
   function createRoom() {
     hideBanner();
-    var name = (document.getElementById("nameInput") || {}).value || app.myName || "المضيف";
+    var name = draft("nameInput", app.myName || "المضيف");
     setName(String(name).trim() || "المضيف");
+    var rname = String(draft("roomNameInput", "")).trim().slice(0, 24);
+    app.roomName = rname || ("غرفة " + (app.myName || "صاحبك"));
     var code = randomCode(5);
     app.code = code;
     app.cid = clientId();
@@ -366,10 +739,14 @@
       app.isHost = true;
       app.meId = app.cid;
       app.dead = false;
-      app.room = { code: code, hostId: app.cid, game: null, started: false, players: [{ id: app.cid, name: app.myName, host: true, connected: true }] };
-      app.screen = "lobby";
+      app.room = {
+        code: code, name: app.roomName, hostId: app.cid, game: null, started: false,
+        players: [{ id: app.cid, name: app.myName, host: true, connected: true }]
+      };
+      app.screen = "created";
       setPill("المضيف", "ok");
       hideBanner();
+      nearAnnounce();
       render();
     });
     app.peer.on("error", function (err) {
@@ -487,9 +864,9 @@
 
   function joinRoom(code) {
     hideBanner();
-    var name = (document.getElementById("nameInput") || {}).value || app.myName || "لاعب";
+    var name = draft("nameInput", app.myName || "لاعب");
     setName(String(name).trim() || "لاعب");
-    code = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
+    code = String(code || draft("codeInput", "")).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
     if (code.length < 4) { showBanner("اكتب كود الغرفة صح (٥ حروف/أرقام)."); return; }
     app.code = code;
     app.cid = clientId();
@@ -660,6 +1037,7 @@
   }
 
   function leaveRoom() {
+    nearUnannounce(app.code);
     penClearTimers();
     penTeardown();
     try {
@@ -1045,32 +1423,71 @@
     if (pen && (app.screen !== "game" || !st0 || st0.type !== "penalties")) penTeardown();
     leaveBtn.hidden = app.screen === "home";
     if (app.screen === "home") renderHome();
+    else if (app.screen === "created") renderCreated();
     else if (app.screen === "lobby") renderLobby();
     else renderGame();
+    var wantNear = app.screen === "home" || ((app.screen === "created" || app.screen === "lobby") && app.isHost);
+    if (wantNear) nearOn(); else nearOff();
     var input = document.getElementById("chatInput");
     if (input && app.chatDraft) input.value = app.chatDraft;
     renderChatList();
+    renderNearList();
   }
 
   function renderHome() {
     setPill("مش متصل");
-    var name = getName();
-    var prefill = "";
     var m = /room=([A-Za-z0-9]{4,6})/.exec(location.hash || "");
-    if (m) prefill = m[1].toUpperCase();
+    if (m && !app.hashDone) {
+      app.hashDone = true;
+      if (!app.drafts.codeInput) app.drafts.codeInput = m[1].toUpperCase();
+      app.tab = "join";
+    }
+    var tab = app.tab === "join" ? "join" : "create";
+    var name = draft("nameInput", getName());
+    var nameField = '<div class="on-field"><label>اسمك</label><input id="nameInput" class="on-input" maxlength="18" placeholder="اكتب اسمك" value="' + esc(name) + '"></div>';
+    var body;
+    if (tab === "create") {
+      body = nameField +
+        '<div class="on-field"><label>اسم الغرفة</label><input id="roomNameInput" class="on-input" maxlength="24" placeholder="' + esc("غرفة " + (name || "صاحبك")) + '" value="' + esc(draft("roomNameInput", "")) + '"></div>' +
+        '<button class="on-btn on-btn-primary" data-act="create">إنشاء الغرفة</button>' +
+        '<p class="on-note">الغرفة بتتفتح الأول، وبعدها انت اللي بتدخلها بزرار. صاحبك لو جنبك وعلى نفس الواي فاي هيلاقي اسم الغرفة في «انضم بكود».</p>' +
+        nearBlock();
+    } else {
+      body = nameField +
+        '<div class="on-field"><label>كود الغرفة</label><input id="codeInput" class="on-input" maxlength="6" placeholder="ABC12" value="' + esc(draft("codeInput", "")) + '" autocapitalize="characters"></div>' +
+        '<button class="on-btn on-btn-blue" data-act="join">انضم للغرفة</button>' +
+        nearBlock();
+    }
     view.innerHTML =
       '<div class="on-card">' +
-        "<h2>العب مع أصحابك</h2>" +
-        "<p>الغرفة بتفتح من المتصفح على طول، من غير سيرفر ليك. لازم كلكم فاتحين الصفحة في نفس الوقت.</p>" +
-        '<div class="on-field"><label>اسمك</label><input id="nameInput" class="on-input" maxlength="18" placeholder="اكتب اسمك" value="' + esc(name) + '"></div>' +
-        '<button class="on-btn on-btn-primary" data-act="create">إنشاء غرفة</button>' +
-      "</div>" +
-      '<div class="on-card">' +
-        "<h2>عندك كود؟</h2>" +
-        '<div class="on-field"><label>كود الغرفة</label><input id="codeInput" class="on-input" maxlength="6" placeholder="ABC12" value="' + esc(prefill) + '" autocapitalize="characters"></div>' +
-        '<button class="on-btn on-btn-blue" data-act="join">انضم للغرفة</button>' +
+        '<div class="on-tabs">' +
+          '<button type="button" class="on-tab' + (tab === "create" ? " is-on" : "") + '" data-act="tab" data-val="create">إنشاء غرفة</button>' +
+          '<button type="button" class="on-tab' + (tab === "join" ? " is-on" : "") + '" data-act="tab" data-val="join">انضم بكود</button>' +
+        "</div>" +
+        body +
       "</div>" +
       '<div class="on-card"><p class="on-note">الغرف بتشيل لحد ١٠ لاعبين. ضربات الجزاء من ٢ لـ١٠، الشطرنج ٢، القاتل من ٤ وأكتر، وغمزة من ٣ لـ١٠. والباقي في الغرفة بيتفرج.</p></div>';
+    renderNearList();
+  }
+
+  // الغرفة بعد ما اتفتحت وقبل ما يدخلها: الكود واسم الغرفة قدامه، والدخول
+  // بزرار. عشان كده الضغط على «إنشاء الغرفة» مش بيوديه جوه على طول.
+  function renderCreated() {
+    var room = app.room;
+    if (!room) { app.screen = "home"; renderHome(); return; }
+    setPill("المضيف", "ok");
+    var waiting = room.players.filter(function (p) { return !p.host && p.connected; }).length;
+    view.innerHTML =
+      '<div class="on-card on-center">' +
+        '<p class="on-note">الغرفة اتفتحت — اسمها</p>' +
+        '<div class="on-big">' + esc(room.name || ("غرفة " + room.code)) + "</div>" +
+        '<div class="on-code">' + esc(room.code) + "</div>" +
+        '<div class="on-row"><button class="on-btn" data-act="copycode">انسخ الكود</button><button class="on-btn" data-act="copylink">انسخ اللينك</button></div>' +
+        '<button class="on-btn on-btn-primary" data-act="enterroom">ادخل الغرفة</button>' +
+        (waiting ? '<p class="on-note">فيه ' + waiting + " مستني جوه — ادخل عشان تبدأوا.</p>" : "") +
+        '<p class="on-note">انت لسه بره الغرفة. صاحبك لو جنبك وعلى نفس الواي فاي هيلاقي اسم الغرفة ده في «انضم بكود» ويدخل على طول.</p>' +
+        '<button class="on-btn on-btn-ghost" data-act="home">إلغاء الغرفة</button>' +
+      "</div>";
   }
 
   function renderLobby() {
@@ -1089,6 +1506,7 @@
     var count = room.players.filter(function (p) { return p.connected; }).length;
     view.innerHTML =
       '<div class="on-card on-center">' +
+        (room.name ? '<p class="on-note">' + esc(room.name) + "</p>" : "") +
         "<p>كود الغرفة</p>" +
         '<div class="on-code">' + esc(room.code) + "</div>" +
         '<div class="on-row"><button class="on-btn" data-act="copycode">انسخ الكود</button><button class="on-btn" data-act="copylink">انسخ اللينك</button></div>' +
@@ -1419,17 +1837,17 @@
 
   function handleAction(act, val) {
     if (app.dead && act !== "home" && act !== "netcheck") { showBanner("الاتصال قطع — ارجع للرئيسية، أو استنى بنحاول نرجع لوحدنا."); return; }
+    if (act === "tab") { app.tab = val === "join" ? "join" : "create"; render(); return; }
     if (act === "create") return createRoom();
+    if (act === "enterroom") { app.screen = "lobby"; hideBanner(); render(); return; }
+    if (act === "nearjoin") return joinRoom(val);
     if (act === "netcheck") { netCheck.at = 0; probeNet(); render(); return; }
     if (act === "relay") {
       try { localStorage.setItem("lamh-relay", FORCE_RELAY ? "0" : "1"); } catch (e) {}
       location.reload();
       return;
     }
-    if (act === "join") {
-      var ci = document.getElementById("codeInput");
-      return joinRoom(ci ? ci.value : "");
-    }
+    if (act === "join") return joinRoom(draft("codeInput", ""));
     if (act === "copycode") return copyText(app.room.code, "الكود اتنسخ");
     if (act === "copylink") return copyText(location.origin + location.pathname + "#room=" + app.room.code, "اللينك اتنسخ");
     if (act === "pick") { if (app.isHost) { app.room.game = val; pushRoom(); } return; }
@@ -1527,7 +1945,10 @@
     }
   });
   view.addEventListener("input", function (ev) {
-    if (ev.target && ev.target.id === "chatInput") app.chatDraft = ev.target.value;
+    var t = ev.target;
+    if (!t) return;
+    if (t.id === "chatInput") { app.chatDraft = t.value; return; }
+    if (t.id === "nameInput" || t.id === "codeInput" || t.id === "roomNameInput") app.drafts[t.id] = t.value;
   });
   leaveBtn.addEventListener("click", leaveRoom);
   window.addEventListener("beforeunload", function () {

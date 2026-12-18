@@ -132,3 +132,32 @@ body.on-body {
 /* ضربات الجزاء أونلاين: نفس ستايل الأوفلاين (pk-*) من main.css */
 .pk-curve[disabled] { opacity: .35; }
 .pk-stage #penFlash { position: absolute; inset: 0; pointer-events: none; }
+
+/* شاشة الرئيسية: تبويبين (إنشاء / انضمام) + غرف جنبك */
+.on-tabs {
+  display: flex; gap: 6px; padding: 4px; border-radius: 14px;
+  background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.06);
+}
+.on-tab {
+  flex: 1; min-height: 40px; border: 0; border-radius: 11px; background: transparent;
+  color: rgba(255,255,255,.62); font: inherit; font-size: 14px; cursor: pointer;
+}
+.on-tab.is-on { background: rgba(55,208,160,.16); color: #8ef0c4; font-weight: 700; }
+.on-near-wrap {
+  display: flex; flex-direction: column; gap: 8px; margin-top: 2px; padding-top: 12px;
+  border-top: 1px solid rgba(255,255,255,.07);
+}
+.on-near-title { margin: 0; font-size: 13px; font-weight: 600; color: rgba(255,255,255,.72); }
+.on-near { display: flex; flex-direction: column; gap: 8px; }
+.on-near-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 54px;
+  padding: 8px 12px; border-radius: 14px; border: 1px solid rgba(55,208,160,.35);
+  background: rgba(55,208,160,.09); color: #eef3f8; font: inherit; text-align: start; cursor: pointer;
+}
+.on-near-row:active { transform: scale(.99); }
+.on-near-name { flex: 1; display: flex; flex-direction: column; gap: 3px; font-size: 14px; font-weight: 700; }
+.on-near-meta { font-weight: 400; font-size: 11px; color: rgba(255,255,255,.52); }
+.on-near-go {
+  flex: 0 0 auto; font-size: 12px; padding: 7px 13px; border-radius: 999px;
+  background: #1c8a68; color: #04120a; font-weight: 700;
+}
