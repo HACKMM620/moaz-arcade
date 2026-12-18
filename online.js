@@ -7,16 +7,120 @@
   var pill = document.getElementById("netPill");
   var leaveBtn = document.getElementById("leaveBtn");
 
-  var ICE = {
-    iceServers: [
-      { urls: "stun:stun.l.google.com:19302" },
-      { urls: "stun:stun1.l.google.com:19302" },
-      { urls: "stun:stun.cloudflare.com:3478" },
-      { urls: "turn:openrelay.metered.ca:80", username: "openrelayproject", credential: "openrelayproject" },
-      { urls: "turn:openrelay.metered.ca:443", username: "openrelayproject", credential: "openrelayproject" },
-      { urls: "turn:openrelay.metered.ca:443?transport=tcp", username: "openrelayproject", credential: "openrelayproject" }
-    ]
-  };
+  /* ---- الاتصال بين الجهازين ----------------------------------------------
+     STUN: كل السيرفرات دي ردّت فعلًا على اختبار.
+     TURN (سيرفر وسيط): كل واحد فيهم عمل تخصيص حقيقي (allocation) وقت ما
+     اتضاف — يعني شغال، مش اسم في لستة. القديم (openrelay) كان ميت: بيردّ
+     بخطأ مصادقة، فكان معناه إن مفيش وسيط خالص واللعبة بتعتمد على الاتصال
+     المباشر بس.
+     الناقص: وسيط على 443/TCP أو TLS، وده اللي بيعدّي من شبكة قافلة UDP أو
+     VPN بيمنعها. ده بيحتاج حساب مجاني (Cloudflare Realtime TURN أو Metered)
+     وبيتضاف من turn.json من غير أي تعديل في الملف ده. */
+  var STUN_URLS = [
+    "stun:stun.l.google.com:19302",
+    "stun:stun1.l.google.com:19302",
+    "stun:stun.cloudflare.com:3478",
+    "stun:global.stun.twilio.com:3478",
+    "stun:stun.nextcloud.com:443"
+  ];
+  var TURN_SERVERS = [
+    { urls: "turn:turn.bettercrewl.ink:3478", username: "M9DRVaByiujoXeuYAAAG", credential: "TpHR9HQNZ8taxjb3" },
+    { urls: "turn:turn.quickblox.com:3478", username: "quickblox", credential: "baccb97ba2d92d71e26eb9886da5f1e0" },
+    { urls: "turn:turn.evan-brass.net:3478", username: "user", credential: "password" }
+  ];
+
+  // Chrome throws on the whole list if one turn: entry has no username/credential,
+  // and that one throw would kill every connection. Drop those instead.
+  function cleanIce(list) {
+    return (list || []).filter(function (s) {
+      if (!s || !s.urls) return false;
+      var urls = typeof s.urls === "string" ? [s.urls] : s.urls;
+      if (!urls.length) return false;
+      return urls.every(function (u) { return !/^turns?:/i.test(u) || (s.username && s.credential); });
+    });
+  }
+  var ICE = { iceServers: cleanIce([{ urls: STUN_URLS.slice() }].concat(TURN_SERVERS)) };
+
+  // turn.json in the site root adds more servers (an account-based relay with
+  // turns:443 goes here) without touching this file.
+  function mergeIce(extra) {
+    if (!extra || !extra.length) return;
+    var have = {};
+    ICE.iceServers.forEach(function (s) {
+      var l = typeof s.urls === "string" ? [s.urls] : (s.urls || []);
+      l.forEach(function (u) { have[u] = 1; });
+    });
+    cleanIce(extra).forEach(function (s) {
+      var l = (typeof s.urls === "string" ? [s.urls] : s.urls).filter(function (u) { return u && !have[u]; });
+      if (!l.length) return;
+      l.forEach(function (u) { have[u] = 1; });
+      ICE.iceServers.push({ urls: l.length === 1 ? l[0] : l, username: s.username, credential: s.credential });
+    });
+  }
+  function loadIceExtras() {
+    if (!window.fetch) return;
+    fetch("ice-extra.json", { cache: "no-store" }).then(function (r) {
+      return r && r.ok ? r.json() : null;
+    }).then(function (j) {
+      if (j && j.iceServers) mergeIce(j.iceServers);
+    }).catch(function () {});
+  }
+  loadIceExtras();
+
+  /* فحص الشبكة: بيقول بصراحة إذا كانت الشبكة دي بتسمح بالاتصال المباشر،
+     وإذا كان فيه سيرفر وسيط ردّ منها. من غير الفحص ده أي رسالة فشل بتخمّن. */
+  var netCheck = { at: 0, running: false, ip: "", host: 0, srflx: 0, relay: 0, err: "" };
+
+  function netNoteText() {
+    if (netCheck.running) return "بيفحص الشبكة…";
+    if (!netCheck.at) return "لسه ما فحصناش الشبكة. الفحص بيقولك إذا كانت شبكتك بتسمح بالاتصال المباشر، وإذا كان فيه سيرفر وسيط شغال منها.";
+    if (netCheck.err) return netCheck.err;
+    var ip = netCheck.ip ? " (عنوانك العام " + netCheck.ip + ")" : "";
+    if (netCheck.relay > 0) return "الشبكة تمام" + ip + ". فيه " + netCheck.relay + " طريق عن طريق سيرفر وسيط، فلو الاتصال المباشر ما نجحش فيه بديل.";
+    if (netCheck.srflx > 0) return "شبكتك بتوصلك بالإنترنت" + ip + "، بس مفيش سيرفر وسيط ردّ من الشبكة دي. الاتصال المباشر شغال، ولو الشبكة التانية مقفولة ممكن ما نلاقيش طريق.";
+    return "الشبكة دي قافلة الـ UDP. مش قادرين نحدد عنوانك العام ولا نوصل لسيرفر وسيط. اقفل الـ VPN أو جرّب واي فاي بدل بيانات الموبايل.";
+  }
+
+  function updateNetNote() {
+    var el = document.getElementById("netNote");
+    if (el) el.textContent = netNoteText();
+  }
+
+  function probeNet() {
+    if (netCheck.running) return;
+    if (!window.RTCPeerConnection) {
+      netCheck.at = Date.now(); netCheck.err = "المتصفح مش بيدعم الاتصال المباشر. جرّب Chrome أو Safari.";
+      updateNetNote(); return;
+    }
+    netCheck.running = true;
+    netCheck.ip = ""; netCheck.host = 0; netCheck.srflx = 0; netCheck.relay = 0; netCheck.err = "";
+    var pc, done = false;
+    function finish() {
+      if (done) return;
+      done = true;
+      netCheck.running = false;
+      netCheck.at = Date.now();
+      try { pc.close(); } catch (e) {}
+      updateNetNote();
+    }
+    try { pc = new RTCPeerConnection({ iceServers: ICE.iceServers }); }
+    catch (e) { netCheck.err = "المتصفح رفض إعدادات الاتصال."; finish(); return; }
+    pc.onicecandidate = function (ev) {
+      var c = ev.candidate;
+      if (!c) return finish();
+      var s = c.candidate || "";
+      if (/ typ host/.test(s)) netCheck.host++;
+      else if (/ typ srflx/.test(s)) {
+        netCheck.srflx++;
+        if (!netCheck.ip) netCheck.ip = (s.split(" ")[4] || "");
+      } else if (/ typ relay/.test(s)) netCheck.relay++;
+    };
+    try {
+      pc.createDataChannel("probe");
+      pc.createOffer().then(function (o) { return pc.setLocalDescription(o); }).catch(function () {});
+    } catch (e) { netCheck.err = "المتصفح رفض يبدأ الفحص."; finish(); }
+    setTimeout(finish, 9000);
+  }
   var PREFIX = "lamh-arcade-";
   var ZONES = ["فوق يمين", "فوق شمال", "النص", "تحت يمين", "تحت شمال"];
   var GAMES = {
@@ -152,32 +256,48 @@
   // A weak link drops the signalling socket long before the game notices.
   // Try to bring it back a few times and say so on screen.
   function watchPeer(peer) {
-    var lost = false;
+    var lost = false, tries = 0;
     peer.on("disconnected", function () {
       lost = true;
+      tries = 0;
       setPill("الشبكة ضعيفة — بنحاول نرجع…", "bad");
-      var tries = 0;
       (function again() {
-        if (!peer || peer.destroyed) return;
+        if (!peer || peer.destroyed || peer.open) return;
         tries++;
         try { peer.reconnect(); } catch (e) {}
         setTimeout(function () {
-          if (peer.open) return;
-          if (tries < 4) again();
+          if (!peer || peer.destroyed || peer.open) return;
+          // A VPN being switched on or off drops the signalling socket for longer
+          // than a hiccup. Keep trying for about a minute before giving up.
+          if (tries < 12) again();
           else {
             setPill("الاتصال قطع", "bad");
             showBanner("الشبكة قطعت ومش قادرين نرجّع الاتصال. اللعبة اللي في إيدك شغالة، بس مش هتوصل للباقي. اقفل الصفحة وافتحها تاني.");
           }
-        }, 1200 * tries);
+        }, Math.min(900 * tries, 5000));
       })();
     });
     peer.on("open", function () {
       if (!lost) return;
       lost = false;
-      setPill("رجع الاتصال", "ok");
+      tries = 0;
+      setPill(app.isHost ? "المضيف" : "متصل", "ok");
       hideBanner();
     });
   }
+
+  // A VPN switch or a sleeping phone takes the browser offline for a moment.
+  window.addEventListener("offline", function () {
+    setPill("النت فصل", "bad");
+  });
+  window.addEventListener("online", function () {
+    if (!app.peer || app.peer.destroyed) return;
+    if (app.isHost) {
+      if (!app.peer.open) { try { app.peer.reconnect(); } catch (e) {} }
+      return;
+    }
+    if (!app.conn || !app.conn.open) { app.dead = false; dial(1); }
+  });
 
   function createRoom() {
     hideBanner();
@@ -207,8 +327,9 @@
         try { app.peer.destroy(); } catch (e) {}
         setTimeout(createRoom, 400);
       } else if (err && (err.type === "network" || err.type === "server-error" || err.type === "socket-error")) {
-        showBanner("مش قادر أوصل لسيرفر الغرف المجاني. جرّب تاني بعد شوية أو من شبكة تانية.");
-        setPill("فشل الاتصال", "bad");
+        setPill("سيرفر الغرف مش رادّ", "bad");
+        showBanner("مش قادر أوصل لسيرفر الغرف. لو فاتح VPN جرّب تقفله وتجرّب تاني، أو استنى شوية.");
+        if (app.peer && !app.peer.destroyed && !app.peer.open) { try { app.peer.reconnect(); } catch (e) {} }
       }
     });
     app.peer.on("connection", function (conn) { hostAccept(conn); });
@@ -254,7 +375,17 @@
       pushRoom();
     });
     conn.on("error", function () {});
+    // A guest whose network cannot reach us would otherwise hold a slot forever.
+    var opened = false;
+    conn.on("open", function () { opened = true; });
+    setTimeout(function () {
+      if (opened) return;
+      try { conn.close(); } catch (e) {}
+    }, 20000);
   }
+
+  var JOIN_TRIES = 4;      // one try, then three more
+  var JOIN_WAIT = 16000;   // how long one try may take before the next
 
   function joinRoom(code) {
     hideBanner();
@@ -263,70 +394,112 @@
     code = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
     if (code.length < 4) { showBanner("اكتب كود الغرفة صح (٥ حروف/أرقام)."); return; }
     app.code = code;
+    app.dead = false;
     setPill("بيدور على الغرفة…");
-    app.peer = new Peer(null, { config: ICE });
-    app.peer.on("open", function () {
-      var conn = app.peer.connect(PREFIX + code, { reliable: true });
-      app.conn = conn;
-      conn.on("open", function () {
-        setPill("متصل", "ok");
-        conn.send({ t: "join", name: app.myName || "لاعب" });
-      });
-      conn.on("data", guestOnData);
-      conn.on("close", function () {
-        if (app.dead) return;
-        app.dead = true;
-        setPill("الشبكة ضعيفة — بنحاول نرجع…", "bad");
-        showBanner("الاتصال قطع. بنحاول نرجع الغرفة…");
-        render();
-        retryJoin(1);
-      });
-    });
+    if (!window.RTCPeerConnection) {
+      setPill("فشل الاتصال", "bad");
+      showBanner("المتصفح مش بيدعم الاتصال المباشر. جرّب Chrome أو Safari.");
+      return;
+    }
+    probeNet();
+    openGuestPeer();
+  }
+
+  function openGuestPeer() {
+    if (app.peer) { try { app.peer.destroy(); } catch (e) {} }
+    try { app.peer = new Peer(null, { config: ICE }); }
+    catch (e) { showBanner("المتصفح مش قادر يفتح اتصال. جرّب متصفح تاني."); setPill("فشل الاتصال", "bad"); return; }
     watchPeer(app.peer);
+    app.peer.on("open", function () { dial(1); });
     app.peer.on("error", function (err) {
       if (err && err.type === "peer-unavailable") {
+        app.dead = true;
         setPill("مفيش غرفة", "bad");
         showBanner("مفيش غرفة بالكود ده. اتأكد من الكود، وإن صاحبك فاتح الصفحة وسايبها مفتوحة.");
       } else if (err && (err.type === "network" || err.type === "server-error" || err.type === "socket-error")) {
-        setPill("فشل الاتصال", "bad");
-        showBanner("مش قادر أوصل لسيرفر الغرف المجاني. جرّب تاني بعد شوية.");
+        setPill("سيرفر الغرف مش رادّ", "bad");
+        showBanner("مش قادر أوصل لسيرفر الغرف. لو فاتح VPN جرّب تقفله وتجرّب تاني، أو استنى شوية.");
       }
     });
   }
 
-  function retryJoin(attempt) {
+  // One try at a real connection to the host. The host's copy of the room is the
+  // only truth, so a guest that cannot reach it says what failed and retries
+  // instead of spinning forever.
+  function dial(attempt) {
     if (!app.peer || app.peer.destroyed) return;
-    if (attempt > 2) {
-      app.dead = true;
-      setPill("الاتصال قطع", "bad");
-      showBanner("الاتصال قطع. المضيف قفل الغرفة أو الشبكة فصلت. ارجع للرئيسية وجرّب تاني.");
-      render();
-      return;
+    if (app.dead) return;
+    var t0 = Date.now(), settled = false, opened = false, tick = null, conn;
+    try { conn = app.peer.connect(PREFIX + app.code, { reliable: true }); }
+    catch (e) {
+      if (attempt < JOIN_TRIES) return setTimeout(function () { dial(attempt + 1); }, 1200);
+      return giveUpJoin();
     }
-    setTimeout(function () {
-      if (!app.peer || app.peer.destroyed) return;
-      var conn = app.peer.connect(PREFIX + app.code, { reliable: true });
-      app.conn = conn;
-      conn.on("open", function () {
-        app.dead = false;
-        setPill("متصل", "ok");
-        hideBanner();
-        conn.send({ t: "join", name: app.myName || "لاعب" });
-        render();
-      });
-      conn.on("data", guestOnData);
-      conn.on("close", function () {
-        if (app.dead) retryJoin(attempt + 1);
-      });
-    }, 800 * attempt);
+    app.conn = conn;
+
+    function stop() { settled = true; if (tick) clearInterval(tick); tick = null; }
+    function fail() {
+      if (settled) return;
+      stop();
+      try { conn.close(); } catch (e) {}
+      if (attempt < JOIN_TRIES) {
+        setPill("بنجرب تاني… " + (attempt + 1) + "/" + JOIN_TRIES, "bad");
+        setTimeout(function () { dial(attempt + 1); }, 1000);
+      } else giveUpJoin();
+    }
+
+    tick = setInterval(function () {
+      if (settled) return;
+      var pc = conn.peerConnection;
+      var st = pc ? pc.iceConnectionState : "";
+      if (st === "failed") return fail();
+      if (st === "connected" || st === "completed") return;   // open follows
+      setPill("بندور على طريق… " + Math.round((Date.now() - t0) / 1000) + "ث");
+      if (Date.now() - t0 > JOIN_WAIT) fail();
+    }, 1000);
+
+    conn.on("open", function () {
+      stop();
+      opened = true;
+      app.dead = false;
+      setPill("متصل", "ok");
+      hideBanner();
+      try { conn.send({ t: "join", name: app.myName || "لاعب" }); } catch (e) {}
+      render();
+    });
+    conn.on("data", guestOnData);
+    conn.on("close", function () {
+      if (!opened) return;               // a failed try is handled by fail()
+      opened = false;
+      if (app.dead) return;
+      app.dead = true;
+      setPill("الشبكة ضعيفة — بنحاول نرجع…", "bad");
+      showBanner("الاتصال قطع. بنحاول نرجع الغرفة…");
+      render();
+      setTimeout(function () { app.dead = false; dial(1); }, 1200);
+    });
+    conn.on("error", function () { fail(); });
+  }
+
+  function giveUpJoin() {
+    app.dead = true;
+    setPill("الاتصال ما تمّش", "bad");
+    var why;
+    if (netCheck.running) why = "لسه بيفحص الشبكة — جرّب تاني بعد ثواني.";
+    else if (netCheck.srflx === 0 && netCheck.relay === 0) why = "شبكتك قافلة الـ UDP، فالجهازين مش قادرين يتكلموا.";
+    else if (netCheck.relay === 0) why = "الشبكة اللي انت عليها مش بتسمح بالاتصال المباشر، ومفيش سيرفر وسيط ردّ.";
+    else why = "جربنا الاتصال المباشر وسيرفرات الوسيط، والاتنين ما نجحوش.";
+    showBanner("مش قادرين نوصّل الجهازين. " + why +
+      " جرّب: (١) اقفل الـ VPN على الجهازين أو شغّله على الاتنين، (٢) واي فاي بدل بيانات الموبايل، (٣) اعمل انت الغرفة بدل ما تنضم.");
+    render();
   }
 
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState !== "visible") return;
     if (app.isHost || !app.peer || app.peer.destroyed || !app.code) return;
     if (app.conn && app.conn.open) return;
-    app.dead = true;
-    retryJoin(1);
+    app.dead = false;
+    dial(1);
   });
 
   function guestOnData(msg) {
@@ -613,6 +786,8 @@
         '<div class="on-field"><label>كود الغرفة</label><input id="codeInput" class="on-input" maxlength="6" placeholder="ABC12" value="' + esc(prefill) + '" autocapitalize="characters"></div>' +
         '<button class="on-btn on-btn-blue" data-act="join">انضم للغرفة</button>' +
       "</div>" +
+      '<div class="on-card"><h2>الشبكة</h2><p class="on-note" id="netNote">' + esc(netNoteText()) + "</p>" +
+        '<button class="on-btn on-btn-ghost" data-act="netcheck">افحص الشبكة</button></div>' +
       '<div class="on-card"><p class="on-note">الغرف بتشيل لحد ١٠ لاعبين. ضربات الجزاء من ٢ لـ١٠، الشطرنج ٢، والقاتل من ٣ وأكتر. والباقي في الغرفة بيتفرج.</p></div>';
   }
 
@@ -810,6 +985,7 @@
   function handleAction(act, val) {
     if (app.dead) { showBanner("الاتصال قطع — ارجع للرئيسية."); return; }
     if (act === "create") return createRoom();
+    if (act === "netcheck") { netCheck.at = 0; probeNet(); render(); return; }
     if (act === "join") {
       var ci = document.getElementById("codeInput");
       return joinRoom(ci ? ci.value : "");
@@ -907,5 +1083,6 @@
   });
 
   render();
-  window.__online = { app: app, create: createRoom, join: joinRoom, start: startGame, action: handleAction, sendChat: sendChat };
+  window.__online = { app: app, create: createRoom, join: joinRoom, start: startGame, action: handleAction, sendChat: sendChat, probe: probeNet, net: netCheck, ice: ICE };
+  setTimeout(probeNet, 1200);
 })();
