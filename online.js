@@ -1061,7 +1061,7 @@
     view.innerHTML =
       '<div class="on-card">' +
         "<h2>العب مع أصحابك</h2>" +
-        "<p>الغرفة بتفتح من المتصفح على طول، من غير سيرفر ليك. لازم كلكم فاتحين الصفحة في نفس الوقت، وممكن الاتصال ما ينجحش على بعض الشبكات.</p>" +
+        "<p>الغرفة بتفتح من المتصفح على طول، من غير سيرفر ليك. لازم كلكم فاتحين الصفحة في نفس الوقت.</p>" +
         '<div class="on-field"><label>اسمك</label><input id="nameInput" class="on-input" maxlength="18" placeholder="اكتب اسمك" value="' + esc(name) + '"></div>' +
         '<button class="on-btn on-btn-primary" data-act="create">إنشاء غرفة</button>' +
       "</div>" +
@@ -1070,10 +1070,6 @@
         '<div class="on-field"><label>كود الغرفة</label><input id="codeInput" class="on-input" maxlength="6" placeholder="ABC12" value="' + esc(prefill) + '" autocapitalize="characters"></div>' +
         '<button class="on-btn on-btn-blue" data-act="join">انضم للغرفة</button>' +
       "</div>" +
-      '<div class="on-card"><h2>الشبكة</h2><p class="on-note" id="netNote">' + esc(netNoteText()) + "</p>" +
-        '<button class="on-btn on-btn-ghost" data-act="netcheck">افحص الشبكة</button>' +
-        '<button class="on-btn on-btn-ghost" data-act="relay">' + (FORCE_RELAY ? "رجّع الطريق العادي" : "جرّب طريق الوسيط") + "</button>" +
-        '<p class="on-note">' + (FORCE_RELAY ? "الوسيط بيمشي على 443/TLS، فبيعدّي من الشبكات اللي قافلة الاتصال المباشر — بس أبطأ شوية." : "لو الاتصال المباشر بينك وبين صاحبك مش شغال على شبكتك، جرّب طريق الوسيط.") + "</p></div>" +
       '<div class="on-card"><p class="on-note">الغرف بتشيل لحد ١٠ لاعبين. ضربات الجزاء من ٢ لـ١٠، الشطرنج ٢، القاتل من ٤ وأكتر، وغمزة من ٣ لـ١٠. والباقي في الغرفة بيتفرج.</p></div>';
   }
 
