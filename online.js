@@ -361,7 +361,7 @@
     on: false, isBeacon: false, peer: null, cpeer: null, link: null,
     rooms: {}, listeners: [], own: null, timer: 0, retryTimer: 0, pending: false,
     sig: "", sigAt: 0,
-    net: { key: "", tag: "", ip: "", priv: "", at: 0, running: false, waiters: [] }
+    net: { key: "", tag: "", ip: "", priv: "", at: 0, running: false, tried: false, waiters: [] }
   };
 
   function hash36(s) {
@@ -376,6 +376,27 @@
     var w = near.net.waiters.slice();
     near.net.waiters = [];
     w.forEach(function (f) { try { f(near.net); } catch (e) {} });
+  }
+
+  function ipFallback(done) {
+    var urls = ["https://api.ipify.org?format=json", "https://api64.ipify.org?format=json"];
+    var i = 0;
+    function next() {
+      if (i >= urls.length) return done("");
+      var u = urls[i++];
+      var ctl = window.AbortController ? new AbortController() : null;
+      var t = setTimeout(function () { if (ctl) { try { ctl.abort(); } catch (e) {} } next(); }, 4000);
+      fetch(u, { cache: "no-store", signal: ctl ? ctl.signal : undefined })
+        .then(function (r) { return r && r.ok ? r.json() : null; })
+        .then(function (j) {
+          clearTimeout(t);
+          var ip = j && j.ip ? String(j.ip) : "";
+          if (/^\d+\.\d+\.\d+\.\d+$/.test(ip)) done(ip);
+          else next();
+        })
+        .catch(function () { clearTimeout(t); next(); });
+    }
+    next();
   }
 
   /* عنوان الجهاز العام (srflx) هو المفتاح. العنوان المحلي (host) بيتسجل
@@ -395,9 +416,17 @@
       near.net.running = false;
       try { if (pc) pc.close(); } catch (e) {}
       near.net.at = Date.now();
-      near.net.key = near.net.ip ? "n" + hash36(near.net.ip) : "";
-      near.net.tag = near.net.priv ? "t" + hash36(near.net.priv.split(".").slice(0, 3).join(".")) : "";
-      flushNetWaiters();
+      function settle(ip) {
+        if (ip && !near.net.ip) near.net.ip = ip;
+        near.net.key = near.net.ip ? "n" + hash36(near.net.ip) : "";
+        near.net.tag = near.net.priv ? "t" + hash36(near.net.priv.split(".").slice(0, 3).join(".")) : "";
+        near.net.tried = true;
+        flushNetWaiters();
+      }
+      // شبكات كتير بتقفل الـ UDP، فالـ STUN ما بيرجعش عنوان. في الحالة دي
+      // بنسأل عنوان HTTPS عادي بيرد بعنوانك العام — من غير حساب ولا مفتاح.
+      if (near.net.ip || !window.fetch) return settle("");
+      ipFallback(settle);
     }
     try { pc = new RTCPeerConnection({ iceServers: ICE.iceServers }); } catch (e) { finish(); return; }
     pc.onicecandidate = function (ev) {
@@ -702,7 +731,9 @@
       el.innerHTML = '<p class="on-note">' +
         (near.net.key
           ? "مفيش غرف جنبك دلوقتي. أول ما حد يعمل غرفة على نفس الشبكة، اسم الغرفة هيظهر هنا لوحده."
-          : "بندوّر على الشبكة… الغرف بتظهر هنا لو التليفونين على نفس الواي فاي.") +
+          : (near.net.tried
+            ? "مش قادرين نشوف شبكتك دلوقتي، فالغرف مش هتظهر لوحدها. اكتب كود الغرفة اللي فوق وادخل."
+            : "بندوّر على الشبكة… الغرف بتظهر هنا لو التليفونين على نفس الواي فاي.")) +
         "</p>";
       return;
     }
