@@ -84,7 +84,7 @@
     pill.id = "lamhInstall";
     pill.className = "lamh-install";
     pill.setAttribute("aria-label", "تثبيت لمه كتطبيق");
-    pill.innerHTML = '<span class="lamh-install-ico" aria-hidden="true">\u2913</span><span class="lamh-install-txt"></span>';
+    pill.innerHTML = '<span class="lamh-install-ico" aria-hidden="true">\u2913</span><span class="lamh-install-txt">ثبّت لمه كتطبيق</span>';
     pill.addEventListener("click", function () {
       var label = pill.querySelector(".lamh-install-txt");
       if (deferred) {
