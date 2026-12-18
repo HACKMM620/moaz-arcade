@@ -680,14 +680,14 @@
       ay: penNum(msg.ay, 0.1, 3.05, 1.2),
       power: power,
       curve: msg.curve === -0.85 || msg.curve === 0.85 ? msg.curve : 0,
-      T: 0.82 - 0.3 * power,
+      T: 0.70 - 0.26 * power,
       at: Date.now(),
       seq: g.kickSeq
     };
     g.phase = "fly";
     g.dive = null;
     penClearTimers();
-    penResTimer = setTimeout(penResolve, Math.round((g.kick.T + 0.3) * 1000) + PEN.graceMs);
+    penResTimer = setTimeout(penResolve, Math.round((g.kick.T + 0.22) * 1000) + PEN.graceMs);
     pushRoom(true);
   }
   function penDive(pid, msg) {
@@ -705,7 +705,7 @@
   function penResolve() {
     var g = app.g;
     if (!g || g.phase !== "fly" || !g.kick) return;
-    var T = g.kick.T + 0.3;
+    var T = g.kick.T + 0.22;
     var kx = 0, ky = 1.02;
     if (g.dive) {
       var since = (g.dive.at - g.kick.at) / 1000;
@@ -719,7 +719,7 @@
     var onTarget = Math.abs(ax) <= half - 0.02 && ay <= PEN.goalH - 0.02 && ay >= 0.02;
     var outcome;
     if (!onTarget) {
-      outcome = (Math.abs(Math.abs(ax) - half) < 0.22 || Math.abs(ay - PEN.goalH) < 0.22) ? "post" : "miss";
+      outcome = (Math.abs(Math.abs(ax) - half) < 0.17 || Math.abs(ay - PEN.goalH) < 0.17) ? "post" : "miss";
     } else {
       var u = (ax - kx) / 0.88, v = (ay - ky) / 0.66;
       outcome = u * u + v * v <= 1 ? "saved" : "goal";
