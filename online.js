@@ -122,17 +122,16 @@
     setTimeout(finish, 9000);
   }
   var PREFIX = "lamh-arcade-";
-  var ZONES = ["فوق يمين", "فوق شمال", "النص", "تحت يمين", "تحت شمال"];
   var GAMES = {
     penalties: { name: "ضربات الجزاء", icon: "⚽", line: "٢ لـ١٠ لاعبين — اللي بيسدد واللي بيحرس والباقي بيتفرج" },
     chess: { name: "شطرنج", icon: "♟", line: "لاعبين — والباقي بيتفرج" },
-    mafia: { name: "القاتل", icon: "🔪", line: "٣ لاعبين وأكتر — ليل ونهار وتصويت" }
+    mafia: { name: "القاتل", icon: "🔪", line: "٤ لاعبين وأكتر — ليل ونهار وتصويت" }
   };
 
   var app = {
     peer: null, conn: null, conns: {}, isHost: false, code: "",
     meId: "", myName: "", room: null, priv: null, g: null,
-    chat: [], screen: "home", dead: false, chatDraft: "", chessSel: null
+    chat: [], screen: "home", dead: false, chatDraft: "", chessSel: null, muted: false
   };
 
   function esc(s) {
@@ -523,6 +522,8 @@
   }
 
   function leaveRoom() {
+    penClearTimers();
+    penTeardown();
     try {
       if (app.isHost) broadcast({ t: "err", msg: "المضيف خرج من الغرفة." });
       if (app.peer) app.peer.destroy();
@@ -540,8 +541,9 @@
     if (app.g.type === "penalties") {
       var p = app.g;
       p.order = p.order.filter(function (x) { return x !== id; });
-      if (p.order.length < 2) { p.phase = "end"; p.aborted = true; }
+      if (p.order.length < 2) { penClearTimers(); p.phase = "end"; p.aborted = true; }
       else if (p.shooter === id || p.keeper === id) { p.turn++; penNext(); }
+      return;
     } else if (app.g.type === "mafia") {
       app.g.alive = app.g.alive.filter(function (x) { return x !== id; });
       if (app.g.phase === "night" && app.g.roles[id] === "killer") mafCheckWin();
@@ -575,7 +577,7 @@
     var ids = app.room.players.filter(function (p) { return p.connected; }).map(function (p) { return p.id; });
     if (game === "penalties" && ids.length < 2) { showBanner("ضربات الجزاء محتاجة لاعبين على الأقل."); return; }
     if (game === "chess" && ids.length < 2) { showBanner("الشطرنج محتاج لاعبين."); return; }
-    if (game === "mafia" && ids.length < 3) { showBanner("القاتل محتاج ٣ لاعبين على الأقل."); return; }
+    if (game === "mafia" && ids.length < 4) { showBanner("القاتل محتاج ٤ لاعبين على الأقل."); return; }
     hideBanner();
     app.room.game = game;
     app.room.started = true;
@@ -588,6 +590,7 @@
 
   function restart() {
     if (!app.isHost) return;
+    penClearTimers();
     app.room.started = false;
     app.room.game = null;
     app.g = null;
@@ -595,57 +598,141 @@
     pushRoom(true);
   }
 
+  /* ---- ضربات الجزاء أونلاين ------------------------------------------------
+     نفس ملعب الأوفلاين وحسه بالظبط: تسحب بإصبعك وتضرب، الحارس بيرتمي على
+     المكان اللي بيدوس عليه، والكورة بتلولب. اللي بيختلف إن المضيف هو الحكم:
+     بيستلم التسديدة، بيستلم رمية الحارس، وبيقول للغرفة النتيجة. والرسم
+     والفيزياء في penalty3d.js — نفس كود الأوفلاين، مش نسخة تانية منه. */
+  var PEN = { rounds: 3, aimMs: 25000, revealMs: 3200, graceMs: 200, goalW: 7.32, goalH: 2.44 };
+  var pen = null;                                  // { scene, engine, armedKey, shotKey, resKey }
+  var penAimTimer = 0, penResTimer = 0, penNextTimer = 0;
+
+  function penClearTimers() {
+    clearTimeout(penAimTimer); penAimTimer = 0;
+    clearTimeout(penResTimer); penResTimer = 0;
+    clearTimeout(penNextTimer); penNextTimer = 0;
+  }
+  function penNum(v, lo, hi, dflt) {
+    var n = parseFloat(v);
+    if (!isFinite(n)) n = dflt;
+    return Math.max(lo, Math.min(hi, n));
+  }
   function penInit(ids) {
     var order = shuffle(ids.slice());
     var goals = {};
     ids.forEach(function (id) { goals[id] = 0; });
-    app.g = { type: "penalties", order: order, rounds: 3, round: 1, turn: 0, goals: goals, phase: "pick", shooter: null, keeper: null, sPick: null, kPick: null, last: null, aborted: false };
+    app.g = {
+      type: "penalties", startedAt: Date.now(), order: order, rounds: PEN.rounds,
+      round: 1, turn: 0, goals: goals, phase: "aim", shooter: null, keeper: null,
+      kick: null, dive: null, last: null, aborted: false, kickSeq: 0
+    };
     penNext();
-    addChat("الماتش بدأ — ٣ جولات", "", true);
+    addChat("الماتش بدأ — ٣ جولات: كل واحد بيسدد مرة وبيقف في الجون مرة", "", true);
   }
   function penNext() {
     var g = app.g;
+    penClearTimers();
+    if (!g) return;
     var n = g.order.length;
-    if (!n || n < 2) { g.phase = "end"; g.aborted = true; return; }
+    if (n < 2) { g.phase = "end"; g.aborted = true; return; }
     if (g.turn >= n) { g.turn = 0; g.round++; }
     if (g.round > g.rounds) { g.phase = "end"; return; }
     g.shooter = g.order[g.turn % n];
     g.keeper = g.order[(g.turn + 1) % n];
-    g.sPick = null; g.kPick = null;
-    g.phase = "pick";
+    g.phase = "aim";
+    g.kick = null; g.dive = null;
+    g.kickSeq = (g.kickSeq || 0) + 1;
+    penArmAuto();
+  }
+  // لو اللي بيسدد سايب اللعبة أو واقف، المضيف بيسدد عنه بدل ما الغرفة تعلق.
+  function penArmAuto() {
+    var g = app.g;
+    penAimTimer = setTimeout(function () {
+      if (app.g !== g || g.phase !== "aim") return;
+      penShot(g.shooter, { ax: Math.random() * 3 - 1.5, ay: 0.7 + Math.random(), power: 0.75, curve: 0 });
+    }, PEN.aimMs);
   }
   function penAction(pid, msg) {
+    if (!msg) return;
+    if (msg.a === "dive") return penDive(pid, msg);
+    return penShot(pid, msg);
+  }
+  function penShot(pid, msg) {
     var g = app.g;
-    if (!g || g.phase !== "pick") return;
-    var zone = parseInt(msg.zone, 10);
-    if (isNaN(zone) || zone < 0 || zone > 4) return;
-    if (pid === g.shooter && g.sPick == null) g.sPick = zone;
-    else if (pid === g.keeper && g.kPick == null) g.kPick = zone;
-    else return;
-    if (g.sPick != null && g.kPick != null) {
-      var goal = g.sPick !== g.kPick;
-      if (goal) g.goals[g.shooter] = (g.goals[g.shooter] || 0) + 1;
-      g.last = { shooter: g.shooter, keeper: g.keeper, s: g.sPick, k: g.kPick, goal: goal, round: g.round };
-      g.phase = "reveal";
-      setTimeout(function () {
-        if (app.g === g && g.phase === "reveal") { g.turn++; penNext(); pushRoom(); }
-      }, 3800);
+    if (!g || g.phase !== "aim" || pid !== g.shooter) return;
+    var power = penNum(msg.power, 0.2, 1, 0.8);
+    g.kick = {
+      ax: penNum(msg.ax, -4.6, 4.6, 0),
+      ay: penNum(msg.ay, 0.1, 3.05, 1.2),
+      power: power,
+      curve: msg.curve === -0.85 || msg.curve === 0.85 ? msg.curve : 0,
+      T: 0.82 - 0.3 * power,
+      at: Date.now(),
+      seq: g.kickSeq
+    };
+    g.phase = "fly";
+    g.dive = null;
+    penClearTimers();
+    penResTimer = setTimeout(penResolve, Math.round((g.kick.T + 0.3) * 1000) + PEN.graceMs);
+    pushRoom(true);
+  }
+  function penDive(pid, msg) {
+    var g = app.g;
+    if (!g || g.phase !== "fly" || pid !== g.keeper || g.dive) return;
+    g.dive = {
+      x: penNum(msg.x, -3.5, 3.5, 0),
+      y: penNum(msg.y, 0.2, 2.35, 1.02),
+      at: Date.now()
+    };
+    pushRoom(true);
+  }
+  // الحكم: نفس اختبار الأوفلاين بالظبط — مكان الكورة في مستوى الجون ضد مكان
+  // الحارس في لحظة وصولها (بعد ما رميته تاخد وقتها).
+  function penResolve() {
+    var g = app.g;
+    if (!g || g.phase !== "fly" || !g.kick) return;
+    var T = g.kick.T + 0.3;
+    var kx = 0, ky = 1.02;
+    if (g.dive) {
+      var since = (g.dive.at - g.kick.at) / 1000;
+      var p = Math.max(0, Math.min(1, (T - since) / 0.34));
+      var e = 1 - Math.pow(1 - p, 3);
+      kx = g.dive.x * e;
+      ky = 1.02 + (g.dive.y - 1.02) * e;
     }
-    pushRoom();
+    var ax = g.kick.ax, ay = g.kick.ay;
+    var half = PEN.goalW / 2;
+    var onTarget = Math.abs(ax) <= half - 0.02 && ay <= PEN.goalH - 0.02 && ay >= 0.02;
+    var outcome;
+    if (!onTarget) {
+      outcome = (Math.abs(Math.abs(ax) - half) < 0.22 || Math.abs(ay - PEN.goalH) < 0.22) ? "post" : "miss";
+    } else {
+      var u = (ax - kx) / 0.88, v = (ay - ky) / 0.66;
+      outcome = u * u + v * v <= 1 ? "saved" : "goal";
+    }
+    g.last = { shooter: g.shooter, keeper: g.keeper, ax: ax, ay: ay, kx: kx, ky: ky, outcome: outcome, round: g.round };
+    if (outcome === "goal") g.goals[g.shooter] = (g.goals[g.shooter] || 0) + 1;
+    g.phase = "result";
+    penNextTimer = setTimeout(function () {
+      if (app.g !== g || g.phase !== "result") return;
+      g.turn++;
+      penNext();
+      pushRoom(true);
+    }, PEN.revealMs);
+    pushRoom(true);
   }
   function penPublic() {
     var g = app.g;
     return {
-      type: "penalties", round: g.round, rounds: g.rounds, phase: g.phase,
-      shooter: g.shooter, keeper: g.keeper,
-      sPicked: g.sPick != null, kPicked: g.kPick != null,
-      goals: g.goals, last: g.last, aborted: g.aborted, order: g.order
+      type: "penalties", startedAt: g.startedAt, round: g.round, rounds: g.rounds, turn: g.turn,
+      phase: g.phase, shooter: g.shooter, keeper: g.keeper, kick: g.kick, dive: g.dive,
+      goals: g.goals, last: g.last, aborted: g.aborted, order: g.order, kickSeq: g.kickSeq
     };
   }
   function penPriv(id) {
     var g = app.g;
     var role = id === g.shooter ? "shooter" : id === g.keeper ? "keeper" : "spec";
-    return { role: role, pick: role === "shooter" ? g.sPick : role === "keeper" ? g.kPick : null };
+    return { role: role };
   }
 
   function chessInit(ids) {
@@ -759,6 +846,8 @@
   }
 
   function render() {
+    var st0 = app.room && app.room.state;
+    if (pen && (app.screen !== "game" || !st0 || st0.type !== "penalties")) penTeardown();
     leaveBtn.hidden = app.screen === "home";
     if (app.screen === "home") renderHome();
     else if (app.screen === "lobby") renderLobby();
@@ -788,7 +877,7 @@
       "</div>" +
       '<div class="on-card"><h2>الشبكة</h2><p class="on-note" id="netNote">' + esc(netNoteText()) + "</p>" +
         '<button class="on-btn on-btn-ghost" data-act="netcheck">افحص الشبكة</button></div>' +
-      '<div class="on-card"><p class="on-note">الغرف بتشيل لحد ١٠ لاعبين. ضربات الجزاء من ٢ لـ١٠، الشطرنج ٢، والقاتل من ٣ وأكتر. والباقي في الغرفة بيتفرج.</p></div>';
+      '<div class="on-card"><p class="on-note">الغرف بتشيل لحد ١٠ لاعبين. ضربات الجزاء من ٢ لـ١٠، الشطرنج ٢، والقاتل من ٤ وأكتر. والباقي في الغرفة بيتفرج.</p></div>';
   }
 
   function renderLobby() {
@@ -829,56 +918,208 @@
       "<b>" + (GAMES[st.type] ? GAMES[st.type].name : "") + "</b>" +
       '<span class="on-tag">' + esc(app.myName || "انت") + "</span>" +
       "</div></div>";
-    var body = st.type === "penalties" ? penView(st) : st.type === "chess" ? chessView(st) : mafView(st);
+    if (st.type === "penalties") { penRender(st); return; }
+    var body = st.type === "chess" ? chessView(st) : mafView(st);
     view.innerHTML = head + body + chatBlock();
   }
 
-  function zoneButtons(picked, act) {
-    var html = '<div class="on-zones">';
-    for (var i = 0; i < 5; i++) {
-      html += '<button class="on-zone' + (i === 2 ? " is-center" : "") + (picked === i ? " is-picked" : "") + '" data-act="' + act + '" data-val="' + i + '">' + ZONES[i] + "</button>";
-    }
-    return html + "</div>";
+  function penShell() {
+    return '<div class="on-card"><div class="on-row" style="align-items:center">' +
+        "<b>ضربات الجزاء</b>" +
+        '<span class="on-tag">' + esc(app.myName || "انت") + "</span>" +
+      "</div></div>" +
+      '<div class="pk">' +
+        '<div class="pk-bar">' +
+          '<button type="button" class="pk-sound" data-act="sound" aria-label="' + (app.muted ? "شغّل الصوت" : "اكتم الصوت") + '">' + (app.muted ? "🔇" : "🔊") + "</button>" +
+          '<div class="pk-score" id="penMatch" style="direction:rtl;font-size:15px"></div>' +
+          '<span style="width:44px"></span>' +
+        "</div>" +
+        '<div class="pk-rounds" id="penDots"></div>' +
+        '<div class="pk-stage"><canvas class="pk-canvas" id="penCanvas"></canvas><div id="penFlash"></div></div>' +
+        '<div class="pk-foot">' +
+          '<p class="pk-hint" id="penHint"></p>' +
+          '<button type="button" class="pk-curve" id="penCurve" data-act="curve">كورة ملولبة</button>' +
+        "</div>" +
+      "</div>" +
+      '<div class="on-card" id="penScoreCard"></div>' +
+      chatBlock();
   }
 
-  function penView(st) {
+  function penKey(st) { return st.round + ":" + st.turn + ":" + (st.kickSeq || 0); }
+  function penSceneKey(st) { return (app.room && app.room.code || "") + ":" + (st.startedAt || 0); }
+
+  function penResize() { if (pen && pen.engine) pen.engine.onResize(); }
+
+  function penTeardown() {
+    if (!pen) return;
+    try { pen.engine.destroy(); } catch (e) {}
+    if (pen.ro) { try { pen.ro.disconnect(); } catch (e) {} }
+    window.removeEventListener("resize", penResize);
+    window.removeEventListener("orientationchange", penResize);
+    pen = null;
+  }
+
+  // البوابة: المحرك بيتعمل مرة واحدة لكل ماتش، والرندر بعده بيحدّث الكلام
+  // والأرقام بس. لو أعادنا بناء الكانفس مع كل تحديث كانت الكورة هتقف كل شوية.
+  function penRender(st) {
     var me = app.priv || {};
+    var key = penSceneKey(st);
+    var cv = document.getElementById("penCanvas");
+    if (!pen || pen.scene !== key || !cv || !cv.isConnected) {
+      penTeardown();
+      view.innerHTML = penShell();
+      pen = { scene: key, engine: null, armedKey: "", shotKey: "", resKey: "", shotSentAt: 0 };
+      var canvas = document.getElementById("penCanvas");
+      pen.engine = new window.Penalty3D.Online(canvas, {
+        onHud: function () {},
+        onShot: function (s) { penSendShot(s); },
+        onDive: function (x, y) { penSendDive(x, y); }
+      });
+      if (window.ResizeObserver) {
+        pen.ro = new ResizeObserver(function () { penResize(); });
+        pen.ro.observe(canvas.parentNode);
+      }
+      window.addEventListener("resize", penResize);
+      window.addEventListener("orientationchange", penResize);
+    }
+    penPatch(st, me);
+    renderChatList();
+  }
+
+  function penSendShot(s) {
+    var st = app.room && app.room.state;
+    if (!st || st.type !== "penalties" || st.phase !== "aim") return;
+    if (st.shooter !== app.meId) return;
+    // ارسمها عندك على طول عشان الإحساس يبقى زي الأوفلاين، والمضيف هو اللي
+    // بيحدد النتيجة ويبعتها للغرفة.
+    if (pen && pen.engine) pen.engine.playShot(s);
+    pen.shotKey = penKey(st);
+    pen.shotSentAt = Date.now();
+    if (app.isHost) penShot(app.meId, s);
+    else if (app.conn && app.conn.open) {
+      app.conn.send({ t: "act", a: "shoot", ax: s.ax, ay: s.ay, power: s.power, curve: s.curve });
+    }
+  }
+  function penSendDive(x, y) {
+    if (app.isHost) penDive(app.meId, { x: x, y: y });
+    else if (app.conn && app.conn.open) app.conn.send({ t: "act", a: "dive", x: x, y: y });
+  }
+
+  function penFlashText(st, me) {
+    var l = st.last;
+    if (!l) return "";
+    var shooter = me.role === "shooter", keeper = me.role === "keeper";
+    if (l.outcome === "goal") return shooter ? "جووول!" : keeper ? "جول عليك" : "جووول لـ " + playerName(l.shooter);
+    if (l.outcome === "saved") return shooter ? "تصدى عليك" : keeper ? "تصديت!" : "تصدي من " + playerName(l.keeper);
+    if (l.outcome === "post") return "في القايم";
+    return "برة";
+  }
+
+  function penHint(st, me) {
+    if (st.phase === "end") return st.aborted ? "الماتش وقف." : "خلصت الجولات.";
+    if (st.phase === "aim") {
+      if (me.role === "shooter") return "اسحب بإصبعك ناحية الهدف وارمي. سحب أطول = تسديدة أقوى.";
+      if (me.role === "keeper") return "انت الحارس قدام " + playerName(st.shooter) + ". استنى التسديدة وبعدين دوس على ناحية الكورة بسرعة.";
+      return playerName(st.shooter) + " بيسدد قدام " + playerName(st.keeper) + "…";
+    }
+    if (st.phase === "fly") {
+      if (me.role === "keeper") return "دوس على مكان الكورة بسرعة عشان تصدها.";
+      return "الكورة في الطريق…";
+    }
+    return "الجولة الجاية بعد لحظة.";
+  }
+
+  function penScore(st) {
     var rows = st.order.map(function (id) {
       return "<tr" + (id === app.meId ? ' class="is-me"' : "") + "><td>" + esc(playerName(id)) + "</td><td>" + (st.goals[id] || 0) + "</td></tr>";
     }).join("");
-    var html = '<div class="on-card">';
-    if (st.phase === "end") {
-      var best = null, bestN = -1, tie = false;
-      Object.keys(st.goals).forEach(function (id) {
-        var n = st.goals[id];
-        if (n > bestN) { bestN = n; best = id; tie = false; }
-        else if (n === bestN) tie = true;
-      });
-      html += '<div class="on-result is-goal">' + (st.aborted ? "الماتش وقف" : tie ? "تعادل!" : "كسب " + esc(playerName(best))) + "</div>";
-      html += '<p class="on-note on-center">' + (tie ? "النتيجة متساوية." : "بـ " + bestN + " هدف.") + "</p>";
-      if (app.isHost) html += '<button class="on-btn on-btn-primary" data-act="again">لعبة تانية</button>';
+    return "<h2>النتيجة</h2><table class=\"on-score\"><tr><th>اللاعب</th><th>أهداف</th></tr>" + rows + "</table>";
+  }
+
+  function penFinal(st) {
+    var best = null, bestN = -1, tie = false;
+    Object.keys(st.goals).forEach(function (id) {
+      var n = st.goals[id];
+      if (n > bestN) { bestN = n; best = id; tie = false; }
+      else if (n === bestN) tie = true;
+    });
+    var line = st.aborted ? "الماتش وقف." :
+      tie ? "تعادل — محدش كسب." : "كسب " + esc(playerName(best)) + " بـ " + bestN + " هدف.";
+    var html = '<p class="pk-final-kicker">خلصت الجولات</p>' +
+      '<p class="pk-final-line">' + line + "</p>";
+    if (app.isHost) {
+      html += '<div class="pk-final-actions"><button type="button" class="pk-btn pk-btn-primary" data-act="again">لعبة تانية</button></div>';
     } else {
-      html += '<div class="on-center"><b>الجولة ' + st.round + " من " + st.rounds + "</b></div>";
-      if (st.phase === "reveal" && st.last) {
-        var l = st.last;
-        html += '<div class="on-result ' + (l.goal ? "is-goal" : "is-save") + '">' +
-          (l.goal ? "جووول لـ " + esc(playerName(l.shooter)) : "تصدي! " + esc(playerName(l.keeper)) + " صدها") + "</div>";
-        html += '<p class="on-note on-center">' + esc(playerName(l.shooter)) + " سدد " + ZONES[l.s] + " — " + esc(playerName(l.keeper)) + " غطى " + ZONES[l.k] + "</p>";
-      } else if (st.phase === "pick") {
-        if (me.role === "shooter") {
-          html += '<p class="on-center">انت اللي بتسدد ضد ' + esc(playerName(st.keeper)) + " — اختار مكان الكورة.</p>";
-          html += me.pick != null ? '<p class="on-center on-note">اخترت: ' + ZONES[me.pick] + " — مستنيين الحارس…</p>" : zoneButtons(me.pick, "shot");
-        } else if (me.role === "keeper") {
-          html += '<p class="on-center">انت الحارس قدام ' + esc(playerName(st.shooter)) + " — اختار ناحية التصدي.</p>";
-          html += me.pick != null ? '<p class="on-center on-note">اخترت: ' + ZONES[me.pick] + " — مستنيين اللي بيسدد…</p>" : zoneButtons(me.pick, "dive");
-        } else {
-          html += '<p class="on-center on-note">' + esc(playerName(st.shooter)) + " بيسدد قدام " + esc(playerName(st.keeper)) + " — استنى النتيجة.</p>";
-          html += '<p class="on-center on-note">' + (st.sPicked ? "اللي بيسدد اختار ✓" : "اللي بيسدد لسه بيختار…") + " · " + (st.kPicked ? "الحارس اختار ✓" : "الحارس لسه بيختار…") + "</p>";
-        }
+      html += '<p class="pk-final-kicker">استنى المضيف يبدأ تاني.</p>';
+    }
+    return html;
+  }
+
+  function penPatch(st, me) {
+    var eng = pen.engine;
+
+    var match = document.getElementById("penMatch");
+    if (match) {
+      match.innerHTML = st.phase === "end" ? "خلصت" :
+        '<b style="color:#7ef0bd">' + esc(playerName(st.shooter)) + "</b>" +
+        '<span style="color:rgba(255,255,255,.35);margin:0 4px">ضد</span>' +
+        '<b style="color:#f4cf7a">' + esc(playerName(st.keeper)) + "</b>";
+    }
+
+    var dots = document.getElementById("penDots");
+    if (dots) {
+      var h = "";
+      for (var i = 0; i < st.rounds; i++) {
+        h += '<span class="pk-dot' + (i < st.round ? " is-done" : "") + (i === st.round - 1 ? " is-now" : "") + '"></span>';
+      }
+      h += '<span class="pk-round-label">' + (st.phase === "end" ? "خلصت الجولات" :
+        "الجولة " + Math.min(st.round, st.rounds) + " من " + st.rounds) + "</span>";
+      dots.innerHTML = h;
+    }
+
+    var hint = document.getElementById("penHint");
+    if (hint) hint.textContent = penHint(st, me);
+
+    var curveBtn = document.getElementById("penCurve");
+    if (curveBtn) {
+      curveBtn.classList.toggle("is-on", !!(pen.engine && pen.engine.curve));
+      curveBtn.disabled = !(st.phase === "aim" && me.role === "shooter");
+    }
+
+    var card = document.getElementById("penScoreCard");
+    if (card) card.innerHTML = penScore(st);
+
+    var flash = document.getElementById("penFlash");
+    if (flash) {
+      if (st.phase === "result" && st.last) {
+        flash.className = "pk-flash pk-flash-" + st.last.outcome;
+        flash.innerHTML = '<span class="pk-flash-text">' + esc(penFlashText(st, me)) + "</span>";
+      } else if (st.phase === "end") {
+        flash.className = "pk-final";
+        flash.innerHTML = penFinal(st);
+      } else if (flash.className || flash.innerHTML) {
+        flash.className = "";
+        flash.innerHTML = "";
       }
     }
-    html += '</div><div class="on-card"><h2>النتيجة</h2><table class="on-score"><tr><th>اللاعب</th><th>أهداف</th></tr>' + rows + "</table></div>";
-    return html;
+
+    var key = penKey(st);
+    if (st.phase === "aim") {
+      var stale = eng.ophase !== "aim" && pen.shotSentAt && Date.now() - pen.shotSentAt > 3000;
+      if (pen.armedKey !== key || stale) {
+        pen.armedKey = key; pen.shotKey = ""; pen.resKey = ""; pen.shotSentAt = 0;
+        eng.arm(me.role === "shooter", me.role === "keeper");
+      }
+    } else if (st.phase === "fly") {
+      if (st.kick && pen.shotKey !== key) { pen.shotKey = key; eng.playShot(st.kick); }
+      if (st.dive) eng.setDive(st.dive.x, st.dive.y);
+    } else if (st.phase === "result" && st.last) {
+      if (pen.resKey !== key) {
+        pen.resKey = key;
+        eng.pinKeeper(st.last.kx, st.last.ky);
+        eng.showResult(st.last.outcome);
+      }
+    }
   }
 
   function chessView(st) {
@@ -996,10 +1237,22 @@
     if (act === "start") return startGame(app.room.game);
     if (act === "again") return restart();
     if (act === "home") return leaveRoom();
-    if (act === "shot" || act === "dive") {
-      var zone = parseInt(val, 10);
-      if (app.isHost) penAction(app.meId, { zone: zone });
-      else if (app.conn && app.conn.open) app.conn.send({ t: "act", zone: zone });
+    if (act === "curve") {
+      if (pen && pen.engine && app.room && app.room.state) {
+        pen.engine.setCurve(!pen.engine.curve);
+        penPatch(app.room.state, app.priv || {});
+      }
+      return;
+    }
+    if (act === "sound") {
+      app.muted = !app.muted;
+      var snd = window.Penalty3D && window.Penalty3D.sound;
+      if (snd) {
+        snd.setMuted(app.muted);
+        if (!app.muted) { snd.unlock(); snd.startCrowd(); }
+      }
+      var btn = document.querySelector('[data-act="sound"]');
+      if (btn) { btn.textContent = app.muted ? "🔇" : "🔊"; btn.setAttribute("aria-label", app.muted ? "شغّل الصوت" : "اكتم الصوت"); }
       return;
     }
     if (act === "sq") return onSquare(parseInt(val, 10));
@@ -1083,6 +1336,6 @@
   });
 
   render();
-  window.__online = { app: app, create: createRoom, join: joinRoom, start: startGame, action: handleAction, sendChat: sendChat, probe: probeNet, net: netCheck, ice: ICE };
+  window.__online = { app: app, create: createRoom, join: joinRoom, start: startGame, action: handleAction, sendChat: sendChat, probe: probeNet, net: netCheck, ice: ICE, pen: function () { return pen; } };
   setTimeout(probeNet, 1200);
 })();

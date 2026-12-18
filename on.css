@@ -128,3 +128,7 @@ body.on-body {
 .on-big { font-size: 20px; font-weight: 700; }
 .on-spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(255,255,255,.25); border-top-color: #37d0a0; animation: onSpin .8s linear infinite; display: inline-block; vertical-align: -3px; }
 @keyframes onSpin { to { transform: rotate(360deg); } }
+
+/* ضربات الجزاء أونلاين: نفس ستايل الأوفلاين (pk-*) من main.css */
+.pk-curve[disabled] { opacity: .35; }
+.pk-stage #penFlash { position: absolute; inset: 0; pointer-events: none; }
