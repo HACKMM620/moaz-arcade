@@ -77,6 +77,12 @@ body.zg-body {
 }
 .zg-snd:active { background: rgba(255,255,255,.18); }
 .zg-snd.is-off { opacity: .5; }
+.zg-build {
+  font-size: 10px; line-height: 1; color: rgba(255,255,255,.5);
+  background: rgba(8,12,18,.55); border: 1px solid rgba(255,255,255,.09);
+  padding: 4px 8px; border-radius: 999px; direction: ltr; unicode-bidi: isolate;
+  letter-spacing: .2px; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
 .zg-msg {
   position: absolute; left: 50%; top: 26%; transform: translate(-50%, -50%);
   font-size: 20px; font-weight: 700; color: #fff; text-align: center;

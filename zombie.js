@@ -1,6 +1,24 @@
 /* zombie.js — 3D raycasting zombie shooter for لمه */
 (function () {
   "use strict";
+  var BUILD = "2026.12.18-2145";
+  // If this file was loaded by a stale copy of the page (no ?v= on the script
+  // tag), the phone is holding an old build. Reload once onto a versioned URL
+  // so the browser has to fetch the current files.
+  (function guardStale() {
+    try {
+      var el = document.currentScript;
+      var src = (el && el.getAttribute("src")) || "";
+      var want = el && el.getAttribute("data-build");
+      var stale = src.indexOf("?v=") === -1 || (!!want && want !== BUILD);
+      if (!stale) return;
+      var key = "zg-fresh-" + BUILD;
+      if (sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, "1");
+      location.replace(location.pathname + "?v=" + BUILD + location.hash);
+    } catch (e) {}
+  })();
+
   var view = document.getElementById("view");
   var vctx = view.getContext("2d");
   var mini = document.getElementById("minimap");
@@ -60,11 +78,37 @@
       noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
       var d = noiseBuf.getChannelData(0);
       for (var i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-      if (ctx.state === "suspended") { try { ctx.resume(); } catch (e) {} }
+      if (ctx.state === "suspended" || ctx.state === "interrupted") { try { ctx.resume(); } catch (e) {} }
       return ctx;
     }
 
-    function ready() { return !!(on && ctx && ctx.state === "running"); }
+    // iOS only starts audio from inside a real gesture, and only after a buffer
+    // has actually been played. Everything that can be a first touch calls this.
+    var primed = false;
+    function unlock() {
+      var c = init();
+      if (!c) return null;
+      if (c.state === "suspended" || c.state === "interrupted") {
+        try { c.resume(); } catch (e) {}
+      }
+      if (!primed) {
+        primed = true;
+        try {
+          var b = c.createBuffer(1, 1, c.sampleRate || 44100);
+          var src = c.createBufferSource();
+          src.buffer = b;
+          src.connect(c.destination);
+          src.start(0);
+        } catch (e) {}
+      }
+      return c;
+    }
+
+    function ready() {
+      if (!on || !ctx) return false;
+      if (ctx.state !== "running") { try { ctx.resume(); } catch (e) {} return false; }
+      return true;
+    }
 
     function gate(key, ms) {
       if (!ctx) return false;
@@ -112,7 +156,10 @@
 
     return {
       init: init,
+      unlock: unlock,
       ready: ready,
+      ctx: function () { return ctx; },
+      master: function () { return master; },
       isOn: function () { return on; },
       toggle: function () {
         on = !on;
@@ -2065,7 +2112,7 @@
   }
 
   function onDown(ev) {
-    SFX.resume();
+    SFX.unlock();
     if (!G.running || G.over) return;
     if (inControl(ev.target)) {
       var slot = ev.target.closest && ev.target.closest("[data-act=weapon]");
@@ -2148,8 +2195,26 @@
     if (!isLandscape()) goLandscape();
   });
 
-  document.getElementById("startBtn").addEventListener("click", function () { SFX.init(); goLandscape(); startGame(); });
-  document.getElementById("againBtn").addEventListener("click", function () { SFX.init(); goLandscape(); startGame(); });
+  function beginPlay() {
+    SFX.unlock();
+    goLandscape();
+    startGame();
+    // If the phone still refuses to run audio, say so instead of staying silent.
+    setTimeout(function () { if (!SFX.ready()) msg("الصوت مقفول — دوس على 🔊 فوق", 2400); }, 1300);
+  }
+  document.getElementById("startBtn").addEventListener("click", function () { beginPlay(); });
+  document.getElementById("againBtn").addEventListener("click", function () { beginPlay(); });
+
+  // Any first touch, click or key unlocks sound, and later touches wake the
+  // audio context again if the phone suspended it (background, call, lock).
+  ["pointerdown", "touchstart", "touchend", "click", "keydown"].forEach(function (ev) {
+    window.addEventListener(ev, function () { SFX.unlock(); }, { capture: true, passive: true });
+  });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) SFX.unlock(); });
+  window.addEventListener("focus", function () { SFX.unlock(); });
+
+  var buildTag = document.getElementById("buildTag");
+  if (buildTag) buildTag.textContent = "v" + BUILD;
 
   var sndBtn = document.getElementById("sndBtn");
   function paintSnd() {
@@ -2226,7 +2291,44 @@
     }, 500);
   }
 
+  if (location.hash === "#audiotest") {
+    setTimeout(function () {
+      SFX.unlock();
+      var c = SFX.ctx();
+      if (!c) { document.title = "AUDIOTEST NOCTX"; return; }
+      var an = c.createAnalyser();
+      an.fftSize = 2048;
+      try { SFX.master().connect(an); } catch (e) {}
+      var buf = new Float32Array(an.fftSize);
+      SFX.shot("pistol");
+      var peak = 0, ticks = 0;
+      var t = setInterval(function () {
+        an.getFloatTimeDomainData(buf);
+        for (var i = 0; i < buf.length; i++) { var v = Math.abs(buf[i]); if (v > peak) peak = v; }
+        if (++ticks > 30) {
+          clearInterval(t);
+          var ok = peak > 0.004 && c.state === "running" && SFX.isOn();
+          document.title = "AUDIOTEST " + (ok ? "OK" : "FAIL") + " state:" + c.state +
+            " gain:" + SFX.master().gain.value.toFixed(2) + " peak:" + peak.toFixed(4) +
+            " on:" + SFX.isOn() + " build:" + BUILD;
+          console.log("[audiotest]", document.title);
+        }
+      }, 40);
+    }, 400);
+  }
+
+  if (location.hash === "#buildtest") {
+    setTimeout(function () {
+      var sc = document.querySelector('script[src*="zombie.js"]');
+      document.title = "BUILDTEST build:" + BUILD +
+        " src:" + (sc ? sc.getAttribute("src") : "none") +
+        " badge:" + (buildTag ? buildTag.textContent : "none") +
+        " css:" + ((document.querySelector('link[href*="zombie.css"]') || {}).getAttribute ? document.querySelector('link[href*="zombie.css"]').getAttribute("href") : "none");
+    }, 250);
+  }
+
   window.__zg = {
+    build: BUILD,
     G: G, start: startGame, step: step, shoot: shoot, spawnZombie: spawnZombie, map: map, solid: solid,
     SFX: SFX, FX: FX, drawGun: drawGun, projectWorld: projectWorld, castHit: castHit,
     pickup: pickup, reload: reload, render: render, crates: function () { return G.crates; },
