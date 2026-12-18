@@ -35,7 +35,10 @@
     </div>
     <div class="zg-hud-row2">
       <canvas id="minimap" width="96" height="96"></canvas>
-      <div class="zg-score">نقط: <b id="scoreText">٠</b></div>
+      <div class="zg-hud-right">
+        <div class="zg-score">نقط: <b id="scoreText">٠</b></div>
+        <button type="button" class="zg-snd" id="sndBtn" aria-label="الصوت">🔊</button>
+      </div>
     </div>
   </div>
   <div class="zg-msg" id="msg"></div>
@@ -48,7 +51,7 @@
       <button type="button" class="zg-btn zg-btn-reload" id="reloadBtn" data-act="reload">تعبئة</button>
     </div>
   </div>
-  <div class="zg-aimhint" id="aimHint" aria-hidden="true">اسحب هنا — تصوّب وتضرب بنفس الصباع</div>
+  <div class="zg-aimhint" id="aimHint" aria-hidden="true">اسحب هنا للتصويب بس — النار بتروح لوحدها على الزومبي</div>
   <div class="zg-menu" id="menu">
     <div class="zg-card">
       <p class="zg-kicker">شوتر الزومبي</p>
@@ -56,8 +59,9 @@
       <p>خريطة كبيرة وأرض عشب ومباني تدخلها. جوه البيوت صناديق خشب فيها إمدادات، وموجات ورا موجات.</p>
       <ul class="zg-how">
         <li>حرّك بالعصاية اللي تحت شمال.</li>
-        <li>اسحب بإصبعك على نص الشاشة اليمين للتصويب — والنار بتروح لوحدها أول ما العلامة تقع على زومبي.</li>
+        <li>اسحب بإصبعك على نص الشاشة اليمين للتصويب — والنار بتروح لوحدها أول ما العلامة تقع على زومبي. اللمس لوحده مش بيضرب.</li>
         <li>المخزن بيعبّي لوحده لما يفضى، وانت بتقدر تضرب وانت بتعبّي أو بتفتح صندوق.</li>
+        <li>فيه صوت: ضرب، تعبئة، زومبي بيزعّق، وخطوات. زرار 🔊 فوق على اليمين بيسكّت الصوت.</li>
         <li>خانات الأسلحة تحت على اليمين: دوس على السلاح اللي عايزه وانت بتلعب.</li>
         <li>قرّب من أي صندوق خشب واضغط «افتح الصندوق» تاخد اللي جواه.</li>
       </ul>
