@@ -126,7 +126,7 @@
     penalties: { name: "ضربات الجزاء", icon: "⚽", line: "٢ لـ١٠ لاعبين — اللي بيسدد واللي بيحرس والباقي بيتفرج" },
     chess: { name: "شطرنج", icon: "♟", line: "لاعبين — والباقي بيتفرج" },
     mafia: { name: "القاتل", icon: "🔪", line: "٤ لاعبين وأكتر — ليل ونهار وتصويت" },
-    wink: { name: "غمزة", icon: "👀", line: "٣ لاعبين وأكتر — كل واحد بيبص حوالين يدور على الغماز" }
+    wink: { name: "غمزة", icon: "👀", line: "من ٣ لـ١٠ — كل واحد بيختار ورقته ويدور على الغماز" }
   };
 
   var app = {
@@ -680,14 +680,14 @@
       ay: penNum(msg.ay, 0.1, 3.05, 1.2),
       power: power,
       curve: msg.curve === -0.85 || msg.curve === 0.85 ? msg.curve : 0,
-      T: 0.70 - 0.26 * power,
+      T: 0.82 - 0.3 * power,
       at: Date.now(),
       seq: g.kickSeq
     };
     g.phase = "fly";
     g.dive = null;
     penClearTimers();
-    penResTimer = setTimeout(penResolve, Math.round((g.kick.T + 0.22) * 1000) + PEN.graceMs);
+    penResTimer = setTimeout(penResolve, Math.round((g.kick.T + 0.3) * 1000) + PEN.graceMs);
     pushRoom(true);
   }
   function penDive(pid, msg) {
@@ -705,7 +705,7 @@
   function penResolve() {
     var g = app.g;
     if (!g || g.phase !== "fly" || !g.kick) return;
-    var T = g.kick.T + 0.22;
+    var T = g.kick.T + 0.3;
     var kx = 0, ky = 1.02;
     if (g.dive) {
       var since = (g.dive.at - g.kick.at) / 1000;
@@ -719,7 +719,7 @@
     var onTarget = Math.abs(ax) <= half - 0.02 && ay <= PEN.goalH - 0.02 && ay >= 0.02;
     var outcome;
     if (!onTarget) {
-      outcome = (Math.abs(Math.abs(ax) - half) < 0.17 || Math.abs(ay - PEN.goalH) < 0.17) ? "post" : "miss";
+      outcome = (Math.abs(Math.abs(ax) - half) < 0.22 || Math.abs(ay - PEN.goalH) < 0.22) ? "post" : "miss";
     } else {
       var u = (ax - kx) / 0.88, v = (ay - ky) / 0.66;
       outcome = u * u + v * v <= 1 ? "saved" : "goal";
@@ -877,7 +877,7 @@
     if (app.isHost) {
       if (window.Wink.action(app.g, app.meId, msg)) pushRoom(true);
     } else if (app.conn && app.conn.open) {
-      app.conn.send({ t: "act", a: msg.a, kind: msg.kind, to: msg.to });
+      app.conn.send({ t: "act", a: msg.a, kind: msg.kind, to: msg.to, slot: msg.slot });
     }
   }
   function winkRender(st) {
@@ -932,7 +932,7 @@
       "</div>" +
       '<div class="on-card"><h2>الشبكة</h2><p class="on-note" id="netNote">' + esc(netNoteText()) + "</p>" +
         '<button class="on-btn on-btn-ghost" data-act="netcheck">افحص الشبكة</button></div>' +
-      '<div class="on-card"><p class="on-note">الغرف بتشيل لحد ١٠ لاعبين. ضربات الجزاء من ٢ لـ١٠، الشطرنج ٢، القاتل من ٤ وأكتر، وغمزة من ٣ وأكتر. والباقي في الغرفة بيتفرج.</p></div>';
+      '<div class="on-card"><p class="on-note">الغرف بتشيل لحد ١٠ لاعبين. ضربات الجزاء من ٢ لـ١٠، الشطرنج ٢، القاتل من ٤ وأكتر، وغمزة من ٣ لـ١٠. والباقي في الغرفة بيتفرج.</p></div>';
   }
 
   function renderLobby() {
