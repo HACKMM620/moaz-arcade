@@ -1,0 +1,134 @@
+/* mobile.css — لمه on phones and tablets: scrolling, fit, and app chrome.
+   Loaded last on every page (after main.css and the page's own stylesheet), so it can
+   relax the desktop-only fixed/overflow rules without changing the desktop look. */
+
+/* ---- 1. every page scrolls -------------------------------------------------
+   main.css pins html/body to the viewport with overflow:hidden, which is fine for a
+   desktop window and wrong on a phone: anything below the fold could not be reached.
+   Here the document is a normal scrolling document again. -------------------- */
+html {
+  position: static !important;
+  height: auto !important;
+  min-height: 100%;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+body {
+  position: static !important;
+  height: auto !important;
+  min-height: 100dvh;
+  overflow-x: hidden !important;
+  overflow-y: visible !important;
+  overscroll-behavior-y: auto;
+}
+@supports not (min-height: 100dvh) {
+  body { min-height: 100vh; }
+}
+/* the built home page keeps its own scroller (#root); keep it usable under a finger */
+#root {
+  height: var(--app-height, 100%) !important;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+
+/* ---- 2. online page: safe areas + a comfortable end of the page ---------- */
+body.on-body { padding-bottom: env(safe-area-inset-bottom, 0px); }
+.on {
+  padding-left: max(12px, env(safe-area-inset-left, 0px));
+  padding-right: max(12px, env(safe-area-inset-right, 0px));
+  padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+}
+.on-main { padding-bottom: 8px; }
+.on-chat-list { max-height: 42vh; }
+
+/* ---- 3. chess: never let the panel run off the bottom -------------------- */
+.ch { max-height: 100dvh; }
+.ch-side { flex-shrink: 0; }
+@media (max-height: 620px) and (max-width: 699px) {
+  .ch-actions .ch-btn { min-height: 40px; font-size: 12px; }
+  .ch-log { min-height: 24px; }
+}
+
+/* ---- 4. penalty game: keep the goal reachable on short screens ----------- */
+@media (orientation: landscape) and (max-height: 620px) {
+  .pk { max-width: 100%; }
+  .pk-stage {
+    width: auto;
+    max-width: 100%;
+    max-height: min(78dvh, 460px);
+    margin-inline: auto;
+  }
+  .pk-bar { min-height: 38px; }
+  .pk-rounds { padding: 0 2px; }
+}
+
+/* ---- 5. zombie HUD on narrow phones ------------------------------------- */
+@media (max-width: 380px) {
+  .zg-hud-row { gap: 6px; }
+  .zg-wave { font-size: 11px; }
+  .zg-build { font-size: 9px; }
+  .zg-btn { font-size: 12px; }
+}
+
+/* ---- 6. phone vs tablet: the device the page was opened on --------------- */
+/* phone: one column, tight vertical rhythm, everything finger sized */
+html[data-device="phone"] .arc-screen { max-width: 100%; }
+html[data-device="phone"] .arc { padding-left: max(14px, env(safe-area-inset-left, 0px)); padding-right: max(14px, env(safe-area-inset-right, 0px)); }
+html[data-device="phone"] .on { max-width: 100%; }
+
+/* tablet: wider page, two columns of cards, a bigger board and a bigger pitch */
+html[data-device="tablet"] .arc { padding: 28px 24px 48px; }
+html[data-device="tablet"] .arc-screen { max-width: 780px; gap: 18px; }
+html[data-device="tablet"] .arc-grid { grid-template-columns: 1fr 1fr; }
+html[data-device="tablet"] .arc-title { font-size: 32px; }
+html[data-device="tablet"] .arc-mode { min-height: 96px; }
+html[data-device="tablet"] .arc-mode-text strong { font-size: 21px; }
+html[data-device="tablet"] .arc-card { min-height: 92px; }
+html[data-device="tablet"] .on { max-width: 720px; padding-left: 20px; padding-right: 20px; }
+html[data-device="tablet"] .on-card { padding: 20px; }
+html[data-device="tablet"] .on-card h2 { font-size: 19px; }
+html[data-device="tablet"] .on-card p,
+html[data-device="tablet"] .on-note { font-size: 14px; }
+html[data-device="tablet"] .on-input { min-height: 52px; font-size: 16px; }
+html[data-device="tablet"] .on-btn { min-height: 48px; }
+html[data-device="tablet"] .pk { max-width: 620px; }
+html[data-device="tablet"] .ch-tip { font-size: 12px; }
+
+/* ---- 7. the install pill ------------------------------------------------ */
+.lamh-install {
+  position: fixed;
+  z-index: 60;
+  left: 50%;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(92vw, 420px);
+  min-height: 46px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(61, 220, 151, 0.55);
+  background: linear-gradient(160deg, rgba(24, 66, 52, 0.98), rgba(10, 20, 16, 0.98));
+  color: #d9fff0;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+  direction: rtl;
+}
+.lamh-install:active { transform: translateX(-50%) scale(0.97); }
+.lamh-install-ico { font-size: 17px; line-height: 1; color: #7ef0bd; }
+.lamh-install.is-hint {
+  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(12, 18, 26, 0.97);
+  color: #eef3f8;
+  font-weight: 500;
+  font-size: 13px;
+}
+@media (max-width: 340px) {
+  .lamh-install { font-size: 12.5px; padding: 0 12px; }
+}
