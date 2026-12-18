@@ -412,10 +412,427 @@
   function restart() {
     if (!app.isHost) return;
     app.room.started = false;
+(function () {
+  "use strict";
+  var E = window.ChessEngine;
+  var view = document.getElementById("view");
+  var banner = document.getElementById("banner");
+  var pill = document.getElementById("netPill");
+  var leaveBtn = document.getElementById("leaveBtn");
+
+  var ICE = {
+    iceServers: [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" },
+      { urls: "stun:stun.cloudflare.com:3478" },
+      { urls: "turn:openrelay.metered.ca:80", username: "openrelayproject", credential: "openrelayproject" },
+      { urls: "turn:openrelay.metered.ca:443", username: "openrelayproject", credential: "openrelayproject" },
+      { urls: "turn:openrelay.metered.ca:443?transport=tcp", username: "openrelayproject", credential: "openrelayproject" }
+    ]
+  };
+  var PREFIX = "lamh-arcade-";
+  var ZONES = ["فوق يمين", "فوق شمال", "النص", "تحت يمين", "تحت شمال"];
+  var GAMES = {
+    penalties: { name: "ضربات الجزاء", icon: "⚽", line: "٢ لـ١٠ لاعبين — اللي بيسدد واللي بيحرس والباقي بيتفرج" },
+    chess: { name: "شطرنج", icon: "♟", line: "لاعبين — والباقي بيتفرج" },
+    mafia: { name: "القاتل", icon: "🔪", line: "٣ لاعبين وأكتر — ليل ونهار وتصويت" }
+  };
+
+  var app = {
+    peer: null, conn: null, conns: {}, isHost: false, code: "",
+    meId: "", myName: "", room: null, priv: null, g: null,
+    chat: [], screen: "home", dead: false, chatDraft: "", chessSel: null
+  };
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function shuffle(a) {
+    for (var i = a.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var t = a[i]; a[i] = a[j]; a[j] = t;
+    }
+    return a;
+  }
+  function randomCode(n) {
+    var chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", out = "";
+    for (var i = 0; i < (n || 5); i++) out += chars[Math.floor(Math.random() * chars.length)];
+    return out;
+  }
+  function getName() {
+    try {
+      var saved = localStorage.getItem("lamh-name");
+      if (saved) return saved;
+    } catch (e) {}
+    return "";
+  }
+  function setName(v) {
+    app.myName = v;
+    try { localStorage.setItem("lamh-name", v); } catch (e) {}
+  }
+  function setPill(text, cls) {
+    pill.textContent = text;
+    pill.className = "on-pill" + (cls ? " is-" + cls : "");
+  }
+  function showBanner(text) {
+    banner.textContent = text;
+    banner.hidden = false;
+  }
+  function hideBanner() { banner.hidden = true; }
+
+  function addChat(name, text, sys) {
+    app.chat.push({ name: name, text: text, sys: !!sys });
+    if (app.chat.length > 80) app.chat.shift();
+    renderChatList();
+  }
+  function renderChatList() {
+    var list = document.getElementById("chatList");
+    if (!list) return;
+    var html = "";
+    for (var i = 0; i < app.chat.length; i++) {
+      var m = app.chat[i];
+      html += m.sys
+        ? '<div class="on-msg is-sys">' + esc(m.text) + "</div>"
+        : '<div class="on-msg"><b>' + esc(m.name) + ":</b> " + esc(m.text) + "</div>";
+    }
+    list.innerHTML = html;
+    list.scrollTop = list.scrollHeight;
+  }
+  function chatBlock() {
+    return '<div class="on-card on-chat"><h2>الشات</h2>' +
+      '<div class="on-chat-list" id="chatList"></div>' +
+      '<form class="on-chat-form" id="chatForm"><input id="chatInput" placeholder="اكتب رسالة…" autocomplete="off" maxlength="200"><button class="on-btn" type="submit">ابعت</button></form>' +
+      "</div>";
+  }
+  function sendChat(text) {
+    if (!text) return;
+    if (app.isHost) {
+      var nm = app.myName || "المضيف";
+      addChat(nm, text);
+      broadcast({ t: "chat", name: nm, text: text });
+    } else if (app.conn && app.conn.open) {
+      app.conn.send({ t: "chat", text: text });
+    }
+  }
+
+  function broadcast(msg) {
+    Object.keys(app.conns).forEach(function (id) {
+      var c = app.conns[id];
+      if (c && c.open) { try { c.send(msg); } catch (e) {} }
+    });
+  }
+
+  function publicRoom() {
+    if (!app.room) return null;
+    return {
+      code: app.room.code, hostId: app.room.hostId, game: app.room.game,
+      started: app.room.started, players: app.room.players,
+      state: app.room.started ? publicState() : null
+    };
+  }
+
+  var roomTimer = null;
+  function pushRoom(immediate) {
+    if (!app.isHost) { render(); return; }
+    if (roomTimer) {
+      if (!immediate) return;             // one flush covers everything in this window
+      clearTimeout(roomTimer);
+      roomTimer = null;
+    }
+    if (!immediate) {
+      roomTimer = setTimeout(function () { roomTimer = null; flushRoom(); }, 90);
+      return;
+    }
+    flushRoom();
+  }
+
+  function flushRoom() {
+    // The host draws its own screen from the same room object it sends out.
+    // Without this the host's copy never carries .state, so its own game view
+    // had nothing to draw and it fell back to the waiting room.
+    if (app.room) app.room.state = app.room.started ? publicState() : null;
+    var pub = publicRoom();
+    Object.keys(app.conns).forEach(function (id) {
+      var c = app.conns[id];
+      if (c && c.open) { try { c.send({ t: "room", room: pub, me: privateFor(id) }); } catch (e) {} }
+    });
+    app.priv = privateFor(app.meId);
+    render();
+  }
+
+  // A weak link drops the signalling socket long before the game notices.
+  // Try to bring it back a few times and say so on screen.
+  function watchPeer(peer) {
+    var lost = false;
+    peer.on("disconnected", function () {
+      lost = true;
+      setPill("الشبكة ضعيفة — بنحاول نرجع…", "bad");
+      var tries = 0;
+      (function again() {
+        if (!peer || peer.destroyed) return;
+        tries++;
+        try { peer.reconnect(); } catch (e) {}
+        setTimeout(function () {
+          if (peer.open) return;
+          if (tries < 4) again();
+          else {
+            setPill("الاتصال قطع", "bad");
+            showBanner("الشبكة قطعت ومش قادرين نرجّع الاتصال. اللعبة اللي في إيدك شغالة، بس مش هتوصل للباقي. اقفل الصفحة وافتحها تاني.");
+          }
+        }, 1200 * tries);
+      })();
+    });
+    peer.on("open", function () {
+      if (!lost) return;
+      lost = false;
+      setPill("رجع الاتصال", "ok");
+      hideBanner();
+    });
+  }
+
+  function createRoom() {
+    hideBanner();
+    var name = (document.getElementById("nameInput") || {}).value || app.myName || "المضيف";
+    setName(String(name).trim() || "المضيف");
+    var code = randomCode(5);
+    app.code = code;
+    setPill("بيفتح الغرفة…");
+    try {
+      app.peer = new Peer(PREFIX + code, { config: ICE });
+    } catch (e) {
+      showBanner("المتصفح مش قادر يفتح اتصال. جرّب متصفح تاني.");
+      return;
+    }
+    app.peer.on("open", function (id) {
+      app.isHost = true;
+      app.meId = id;
+      app.dead = false;
+      app.room = { code: code, hostId: id, game: null, started: false, players: [{ id: id, name: app.myName, host: true, connected: true }] };
+      app.screen = "lobby";
+      setPill("المضيف", "ok");
+      render();
+    });
+    app.peer.on("error", function (err) {
+      if (err && err.type === "unavailable-id") {
+        showBanner("الكود اتحجز، بجرّب كود تاني…");
+        try { app.peer.destroy(); } catch (e) {}
+        setTimeout(createRoom, 400);
+      } else if (err && (err.type === "network" || err.type === "server-error" || err.type === "socket-error")) {
+        showBanner("مش قادر أوصل لسيرفر الغرف المجاني. جرّب تاني بعد شوية أو من شبكة تانية.");
+        setPill("فشل الاتصال", "bad");
+      }
+    });
+    app.peer.on("connection", function (conn) { hostAccept(conn); });
+    watchPeer(app.peer);
+  }
+
+  function hostAccept(conn) {
+    conn.on("data", function (msg) {
+      if (!msg || typeof msg !== "object") return;
+      if (msg.t === "join") {
+        if (app.room.started) { conn.send({ t: "err", msg: "اللعبة بدأت خلاص، استنى الجولة الجاية." }); setTimeout(function () { conn.close(); }, 500); return; }
+        if (app.room.players.length >= 10) { conn.send({ t: "err", msg: "الغرفة مليانة (١٠ لاعبين)." }); setTimeout(function () { conn.close(); }, 500); return; }
+        var nm = String(msg.name || "لاعب").slice(0, 18);
+        var existing = app.room.players.filter(function (p) { return p.id === conn.peer; })[0];
+        if (!existing) app.room.players.push({ id: conn.peer, name: nm, host: false, connected: true });
+        else { existing.name = nm; existing.connected = true; }
+        app.conns[conn.peer] = conn;
+        conn.send({ t: "welcome", you: conn.peer, room: publicRoom() });
+        addChat(nm + " دخل الغرفة", "", true);
+        broadcast({ t: "chat", sys: true, text: nm + " دخل الغرفة" });
+        pushRoom();
+      } else if (msg.t === "chat") {
+        var text = String(msg.text || "").slice(0, 200);
+        var me = app.room.players.filter(function (p) { return p.id === conn.peer; })[0];
+        var nm2 = me ? me.name : "لاعب";
+        if (text) {
+          addChat(nm2, text);
+          broadcast({ t: "chat", name: nm2, text: text });
+        }
+      } else if (msg.t === "act") {
+        hostOnAction(conn.peer, msg);
+      }
+    });
+    conn.on("close", function () {
+      delete app.conns[conn.peer];
+      var p = app.room.players.filter(function (x) { return x.id === conn.peer; })[0];
+      if (p) {
+        p.connected = false;
+        addChat(p.name + " خرج من الغرفة", "", true);
+        broadcast({ t: "chat", sys: true, text: p.name + " خرج من الغرفة" });
+      }
+      if (app.g) onPlayerGone(conn.peer);
+      pushRoom();
+    });
+    conn.on("error", function () {});
+  }
+
+  function joinRoom(code) {
+    hideBanner();
+    var name = (document.getElementById("nameInput") || {}).value || app.myName || "لاعب";
+    setName(String(name).trim() || "لاعب");
+    code = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
+    if (code.length < 4) { showBanner("اكتب كود الغرفة صح (٥ حروف/أرقام)."); return; }
+    app.code = code;
+    setPill("بيدور على الغرفة…");
+    app.peer = new Peer(null, { config: ICE });
+    app.peer.on("open", function () {
+      var conn = app.peer.connect(PREFIX + code, { reliable: true });
+      app.conn = conn;
+      conn.on("open", function () {
+        setPill("متصل", "ok");
+        conn.send({ t: "join", name: app.myName || "لاعب" });
+      });
+      conn.on("data", guestOnData);
+      conn.on("close", function () {
+        if (app.dead) return;
+        app.dead = true;
+        setPill("الشبكة ضعيفة — بنحاول نرجع…", "bad");
+        showBanner("الاتصال قطع. بنحاول نرجع الغرفة…");
+        render();
+        retryJoin(1);
+      });
+    });
+    watchPeer(app.peer);
+    app.peer.on("error", function (err) {
+      if (err && err.type === "peer-unavailable") {
+        setPill("مفيش غرفة", "bad");
+        showBanner("مفيش غرفة بالكود ده. اتأكد من الكود، وإن صاحبك فاتح الصفحة وسايبها مفتوحة.");
+      } else if (err && (err.type === "network" || err.type === "server-error" || err.type === "socket-error")) {
+        setPill("فشل الاتصال", "bad");
+        showBanner("مش قادر أوصل لسيرفر الغرف المجاني. جرّب تاني بعد شوية.");
+      }
+    });
+  }
+
+  function retryJoin(attempt) {
+    if (!app.peer || app.peer.destroyed) return;
+    if (attempt > 2) {
+      app.dead = true;
+      setPill("الاتصال قطع", "bad");
+      showBanner("الاتصال قطع. المضيف قفل الغرفة أو الشبكة فصلت. ارجع للرئيسية وجرّب تاني.");
+      render();
+      return;
+    }
+    setTimeout(function () {
+      if (!app.peer || app.peer.destroyed) return;
+      var conn = app.peer.connect(PREFIX + app.code, { reliable: true });
+      app.conn = conn;
+      conn.on("open", function () {
+        app.dead = false;
+        setPill("متصل", "ok");
+        hideBanner();
+        conn.send({ t: "join", name: app.myName || "لاعب" });
+        render();
+      });
+      conn.on("data", guestOnData);
+      conn.on("close", function () {
+        if (app.dead) retryJoin(attempt + 1);
+      });
+    }, 800 * attempt);
+  }
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState !== "visible") return;
+    if (app.isHost || !app.peer || app.peer.destroyed || !app.code) return;
+    if (app.conn && app.conn.open) return;
+    app.dead = true;
+    retryJoin(1);
+  });
+
+  function guestOnData(msg) {
+    if (!msg || typeof msg !== "object") return;
+    if (msg.t === "welcome") {
+      app.meId = msg.you;
+      app.room = msg.room;
+      app.screen = msg.room.started ? "game" : "lobby";
+      hideBanner();
+      render();
+    } else if (msg.t === "room") {
+      app.room = msg.room;
+      app.priv = msg.me;
+      app.screen = msg.room.started ? "game" : "lobby";
+      render();
+    } else if (msg.t === "chat") {
+      addChat(msg.name || "", msg.text || "", msg.sys);
+    } else if (msg.t === "err") {
+      showBanner(msg.msg || "حصلت مشكلة.");
+    }
+  }
+
+  function leaveRoom() {
+    try {
+      if (app.isHost) broadcast({ t: "err", msg: "المضيف خرج من الغرفة." });
+      if (app.peer) app.peer.destroy();
+    } catch (e) {}
+    app.peer = null; app.conn = null; app.conns = {}; app.isHost = false;
+    app.room = null; app.priv = null; app.g = null; app.chat = [];
+    app.screen = "home"; app.dead = false; app.chessSel = null;
+    setPill("مش متصل");
+    hideBanner();
+    render();
+  }
+
+  function onPlayerGone(id) {
+    if (!app.g) return;
+    if (app.g.type === "penalties") {
+      var p = app.g;
+      p.order = p.order.filter(function (x) { return x !== id; });
+      if (p.order.length < 2) { p.phase = "end"; p.aborted = true; }
+      else if (p.shooter === id || p.keeper === id) { p.turn++; penNext(); }
+    } else if (app.g.type === "mafia") {
+      app.g.alive = app.g.alive.filter(function (x) { return x !== id; });
+      if (app.g.phase === "night" && app.g.roles[id] === "killer") mafCheckWin();
+    }
+  }
+
+  function hostOnAction(pid, msg) {
+    if (!app.room || !app.room.started || !app.g) return;
+    if (app.g.type === "penalties") penAction(pid, msg);
+    else if (app.g.type === "chess") chessAction(pid, msg);
+    else if (app.g.type === "mafia") mafAction(pid, msg);
+  }
+
+  function publicState() {
+    if (!app.g) return null;
+    if (app.g.type === "penalties") return penPublic();
+    if (app.g.type === "chess") return chessPublic();
+    if (app.g.type === "mafia") return mafPublic();
+    return null;
+  }
+  function privateFor(id) {
+    if (!app.g) return null;
+    if (app.g.type === "penalties") return penPriv(id);
+    if (app.g.type === "chess") return chessPriv(id);
+    if (app.g.type === "mafia") return mafPriv(id);
+    return null;
+  }
+
+  function startGame(game) {
+    if (!app.isHost || !game) return;
+    var ids = app.room.players.filter(function (p) { return p.connected; }).map(function (p) { return p.id; });
+    if (game === "penalties" && ids.length < 2) { showBanner("ضربات الجزاء محتاجة لاعبين على الأقل."); return; }
+    if (game === "chess" && ids.length < 2) { showBanner("الشطرنج محتاج لاعبين."); return; }
+    if (game === "mafia" && ids.length < 3) { showBanner("القاتل محتاج ٣ لاعبين على الأقل."); return; }
+    hideBanner();
+    app.room.game = game;
+    app.room.started = true;
+    if (game === "penalties") penInit(ids);
+    else if (game === "chess") chessInit(ids);
+    else mafInit(ids);
+    app.screen = "game";
+    pushRoom(true);   // host enters the game with everyone else, no wait
+  }
+
+  function restart() {
+    if (!app.isHost) return;
+    app.room.started = false;
     app.room.game = null;
     app.g = null;
     app.screen = "lobby";
-    pushRoom();
+    pushRoom(true);
   }
 
   function penInit(ids) {
@@ -642,6 +1059,7 @@
 
   function renderGame() {
     var room = app.room;
+    if (room && app.isHost && room.started && !room.state) room.state = publicState();
     if (!room || !room.state) { app.screen = "lobby"; renderLobby(); return; }
     setPill(app.isHost ? "المضيف" : "متصل", "ok");
     var st = room.state;
