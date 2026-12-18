@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<link rel="icon" href="data:,">
+<meta name="theme-color" content="#070b11">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>شوتر الزومبي — لمه</title>
+<link rel="stylesheet" href="main.css">
+<link rel="stylesheet" href="zombie.css">
+<link rel="stylesheet" href="motion.css">
+</head>
+<body class="zg-body">
+<div class="zg">
+  <canvas id="view"></canvas>
+  <div class="zg-vignette" aria-hidden="true"></div>
+  <div class="zg-rotate" id="rotate" hidden>
+    <div class="zg-rotate-box">
+      <div class="zg-phone" aria-hidden="true"></div>
+      <p>لفّ الموبايل بالعرض</p>
+      <small>اللعبة معمولة بالعرض. المتصفح ده مش بيرضا يقلبها لوحده، فلفّه بإيدك وبعدها اضغط «ابدأ».</small>
+      <button type="button" class="zg-btn" id="rotateSkip">كمّل بالطول</button>
+    </div>
+  </div>
+  <div class="zg-hud">
+    <div class="zg-hud-row">
+      <a class="zg-back" href="./" aria-label="رجوع للمعرض">› <span>رجوع</span></a>
+      <div class="zg-bars">
+        <div class="zg-bar"><i id="hpFill"></i><span id="hpText">١٠٠</span></div>
+        <div class="zg-ammo"><b id="ammoText">١٢</b><span id="reserveText">٧٢</span></div>
+      </div>
+      <div class="zg-wave">الموجة <b id="waveText">١</b></div>
+    </div>
+    <div class="zg-hud-row2">
+      <canvas id="minimap" width="96" height="96"></canvas>
+      <div class="zg-score">نقط: <b id="scoreText">٠</b></div>
+    </div>
+  </div>
+  <div class="zg-msg" id="msg"></div>
+  <div class="zg-cross" id="cross" aria-hidden="true"></div>
+  <div class="zg-controls">
+    <div class="zg-stick" id="stick"><div class="zg-knob" id="knob"></div></div>
+    <div class="zg-slots" id="slots"></div>
+    <div class="zg-btns">
+      <button type="button" class="zg-btn zg-btn-use" id="useBtn" data-act="use">التقاط</button>
+      <button type="button" class="zg-btn zg-btn-reload" id="reloadBtn" data-act="reload">تعبئة</button>
+    </div>
+  </div>
+  <div class="zg-aimhint" id="aimHint" aria-hidden="true">اسحب هنا — تصوّب وتضرب بنفس الصباع</div>
+  <div class="zg-menu" id="menu">
+    <div class="zg-card">
+      <p class="zg-kicker">شوتر الزومبي</p>
+      <h1>المدينة بقت زومبي</h1>
+      <p>خريطة كبيرة وأرض عشب ومباني تدخلها. جوه البيوت صناديق خشب فيها إمدادات، وموجات ورا موجات.</p>
+      <ul class="zg-how">
+        <li>حرّك بالعصاية اللي تحت شمال.</li>
+        <li>اسحب بإصبعك على نص الشاشة اليمين للتصويب — والنار بتروح لوحدها أول ما العلامة تقع على زومبي.</li>
+        <li>المخزن بيعبّي لوحده لما يفضى، وانت بتقدر تضرب وانت بتعبّي أو بتفتح صندوق.</li>
+        <li>خانات الأسلحة تحت على اليمين: دوس على السلاح اللي عايزه وانت بتلعب.</li>
+        <li>قرّب من أي صندوق خشب واضغط «افتح الصندوق» تاخد اللي جواه.</li>
+      </ul>
+      <button type="button" class="zg-btn zg-btn-go" id="startBtn">ابدأ</button>
+    </div>
+  </div>
+  <div class="zg-menu" id="over" hidden>
+    <div class="zg-card">
+      <p class="zg-kicker">خلصت</p>
+      <h1>الزومبي كسبوا الجولة دي</h1>
+      <p id="overLine">وصلت للموجة ١ وضربت ٠.</p>
+      <button type="button" class="zg-btn zg-btn-go" id="againBtn">العب تاني</button>
+      <a class="zg-btn" href="./">رجوع للمعرض</a>
+    </div>
+  </div>
+</div>
+<script src="zombie.js"></script>
+<script src="motion.js"></script>
+</body>
+</html>
