@@ -35,7 +35,7 @@
   }
   Camera.prototype.resize = function (w, h) {
     this.w = w; this.h = h;
-    this.focal = (h * 0.5) / Math.tan(0.86);
+    this.focal = (h * 0.5) / Math.tan(0.72);
     this.cx = w * 0.5; this.cy = h * 0.5;
   };
   Camera.prototype.aim = function () {
@@ -90,6 +90,15 @@
     pushPoly(out, [v[1], v[2], v[6], v[5]], col, [ca, sa, 0], layer);
     pushPoly(out, [v[2], v[3], v[7], v[6]], col, [-sa, ca, 0], layer);
     pushPoly(out, [v[3], v[0], v[4], v[7]], col, [-ca, -sa, 0], layer);
+  }
+  function addTube(out, cx, cy, z0, r, h, segs, col, layer) {
+    var z1 = z0 + h, i;
+    for (i = 0; i < segs; i++) {
+      var a0 = i / segs * PI * 2, a1 = (i + 1) / segs * PI * 2;
+      var x0 = cx + r * cos(a0), y0 = cy + r * sin(a0), x1 = cx + r * cos(a1), y1 = cy + r * sin(a1);
+      pushPoly(out, [[x0, y0, z0], [x1, y1, z0], [x1, y1, z1], [x0, y0, z1]], col,
+        [(cos(a0) + cos(a1)) / 2, (sin(a0) + sin(a1)) / 2, 0], layer);
+    }
   }
   function addCyl(out, cx, cy, z0, r, h, segs, col, layer) {
     var z1 = z0 + h, i;
@@ -151,6 +160,7 @@
   var SEAT_R = 1.62, SEAT_H = 0.46;
   var CAM_R = 1.72, CAM_H = 1.34;
   var CARD_R = 0.50, HAND_R = 0.72, CARD_HL = 0.072, CARD_HW = 0.037;
+  var PICK_H = 0.184, PICK_W = 0.088, HELD_H = 0.176, HELD_W = 0.084;
   var HEAD_R = 0.118, HEAD_Z = 1.19;
 
   var SKINS = ["#e9b78d", "#cf9264", "#b07447", "#f1cba6", "#95603a", "#dfa878", "#c18458", "#f3d5b6", "#a56b3d", "#e3ae82"];
@@ -158,49 +168,140 @@
   var SHIRTS = ["#3b6fd4", "#c8503f", "#3f9c74", "#8a5bc4", "#d09a2e", "#2f8fa8", "#b8497f", "#5b6b8a", "#4d9c3f", "#a4562a"];
   var TROUSERS = ["#24304a", "#3a3a46", "#2c3f33", "#4a3340", "#333a2c", "#2b3550", "#443a2e", "#31384a", "#3d2f3d", "#2f3b3f"];
 
-  var WOOD = rgb("#6d4a30"), WOOD_L = rgb("#7f5838"), WOOD_D = rgb("#4b3120");
-  var FELT = rgb("#20465a");
+  var WOOD = rgb("#6a4526"), WOOD_L = rgb("#8b6039"), WOOD_D = rgb("#3d2717");
+  var WOOD_G1 = rgb("#7f5431"), WOOD_G2 = rgb("#5d3c22");
+  var BRASS = rgb("#957733"), BRASS_L = rgb("#c7a45a");
+  var FELT = rgb("#1c4a42"), FELT_L = rgb("#245c51"), FELT_D = rgb("#143a33");
 
-  /* ---------- كارت دومنة ---------- */
-  var PIPS = {
-    0: [], 1: [[0, 0]], 2: [[-1, -1], [1, 1]], 3: [[-1, -1], [0, 0], [1, 1]],
-    4: [[-1, -1], [1, -1], [-1, 1], [1, 1]],
-    5: [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]],
-    6: [[-1, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [1, 1]]
-  };
-  function cardAt(out, cx, cy, z, ang, faceUp, val, layer, hl, hw) {
-    hl = hl || CARD_HL; hw = hw || CARD_HW;
-    var ux = cos(ang), uy = sin(ang);
-    var vx = -uy, vy = ux;
-    function C(su, sv, dz) {
-      return [cx + ux * su * hl + vx * sv * hw, cy + uy * su * hl + vy * sv * hw, z + (dz || 0)];
+  /* ---------- كارت دومنة واقف على الطربيزة ---------- */
+  var CARD_TILT = 0.26, CARD_TH = 0.008;
+  var PIPS_3 = { 0: [], 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+
+  /* الكارت واقف على حرفه القصير وميّل لورا شوية.
+     الوش البراني بيبص على صاحب الكارت، والجواني على وسط الطربيزة. */
+  function cardPts(cx, cy, z, ang, h, w) {
+    var ro = [cos(ang), sin(ang), 0], t = [-sin(ang), cos(ang), 0];
+    var st = sin(CARD_TILT), ct = cos(CARD_TILT), ht = CARD_TH / 2;
+    var up = [ro[0] * st, ro[1] * st, ct];
+    var nn = [ro[0] * ct, ro[1] * ct, -st];
+    function P(su, sv, sgn) {
+      return [cx + t[0] * sv * w + up[0] * su * h + nn[0] * sgn * ht,
+              cy + t[1] * sv * w + up[1] * su * h + nn[1] * sgn * ht,
+              z + up[2] * su * h + nn[2] * sgn * ht];
     }
-    function add(pts, colStr, bias) {
-      out.push({ kind: "poly", p: pts, c: colStr, layer: 1, bias: bias });
+    return {
+      t: t, ro: ro,
+      outer: [P(0, 1, 1), P(0, -1, 1), P(1, -1, 1), P(1, 1, 1)],
+      inner: [P(0, -1, -1), P(0, 1, -1), P(1, 1, -1), P(1, -1, -1)]
+    };
+  }
+
+  /* opt = { h, w, outer: art, inner: art } و art = { face: bool, val: n } */
+  function pushCard(out, cx, cy, z, ang, opt) {
+    var g = cardPts(cx, cy, z, ang, opt.h, opt.w);
+    var t = g.t, ro = g.ro, i, j;
+    var anyFace = (opt.outer && opt.outer.face) || (opt.inner && opt.inner.face);
+    /* ظل الكارت على الطربيزة */
+    var sw = opt.w * 1.25, sd = opt.h * 0.42;
+    out.push({
+      kind: "poly", layer: 2.35, c: "rgba(0,0,0,.30)",
+      p: [
+        [cx - t[0] * sw - ro[0] * 0.008, cy - t[1] * sw - ro[1] * 0.008, z + 0.0016],
+        [cx + t[0] * sw - ro[0] * 0.008, cy + t[1] * sw - ro[1] * 0.008, z + 0.0016],
+        [cx + t[0] * sw + ro[0] * sd, cy + t[1] * sw + ro[1] * sd, z + 0.0016],
+        [cx - t[0] * sw + ro[0] * sd, cy - t[1] * sw + ro[1] * sd, z + 0.0016]
+      ]
+    });
+    /* سماكة الكارت */
+    var edge = anyFace ? "rgb(209,197,172)" : "rgb(28,41,66)";
+    for (i = 0; i < 4; i++) {
+      j = (i + 1) % 4;
+      out.push({ kind: "poly", layer: 2.5, bias: -0.004, c: edge, p: [g.outer[i], g.outer[j], g.inner[j], g.inner[i]] });
     }
-    add([C(-1.05, -1.1, -0.004), C(1.05, -1.1, -0.004), C(1.05, 1.1, -0.004), C(-1.05, 1.1, -0.004)], "rgba(0,0,0,.30)", 0.02);
-    var th = 0.009;
-    add([C(-1, -1, 0), C(1, -1, 0), C(1, -1, th), C(-1, -1, th)], "rgb(198,188,168)", 0.05);
-    add([C(-1, 1, 0), C(1, 1, 0), C(1, 1, th), C(-1, 1, th)], "rgb(198,188,168)", 0.05);
-    add([C(-1, -1, th), C(1, -1, th), C(1, 1, th), C(-1, 1, th)],
-      faceUp ? "rgb(246,238,220)" : "rgb(26,36,58)", 0.06);
-    if (faceUp) {
-      add([C(-0.9, -0.92, th + 0.001), C(0.9, -0.92, th + 0.001), C(0.9, -0.07, th + 0.001), C(-0.9, -0.07, th + 0.001)], "rgba(255,255,255,.28)", 0.07);
-      add([C(-0.92, -0.03, th + 0.002), C(0.92, -0.03, th + 0.002), C(0.92, 0.03, th + 0.002), C(-0.92, 0.03, th + 0.002)], "rgba(46,40,32,.5)", 0.08);
-      var parts = [Math.floor(val / 7), val % 7];
-      for (var j = 0; j < 2; j++) {
-        var pp = PIPS[parts[j]] || [];
-        for (var q = 0; q < pp.length; q++) {
-          out.push({
-            kind: "dot", r: hw * 0.15, c: "rgb(30,26,22)", layer: 1, bias: 0.09,
-            p: C((j === 0 ? -0.48 : 0.48) + pp[q][0] * 0.19, pp[q][1] * 0.5, th + 0.004)
-          });
+    if (opt.outer) out.push({ kind: "face", layer: 2.5, p: g.outer, art: opt.outer });
+    if (opt.inner) out.push({ kind: "face", layer: 2.5, p: g.inner, art: opt.inner });
+  }
+
+  function bilerp(q, u, v) {
+    var ax = q[0] + (q[2] - q[0]) * u, ay = q[1] + (q[3] - q[1]) * u;
+    var bx = q[6] + (q[4] - q[6]) * u, by = q[7] + (q[5] - q[7]) * u;
+    return [ax + (bx - ax) * v, ay + (by - ay) * v];
+  }
+  function quadPath(ctx, a, b, c, d) {
+    ctx.beginPath();
+    ctx.moveTo(a[0], a[1]);
+    ctx.lineTo(b[0], b[1]);
+    ctx.lineTo(c[0], c[1]);
+    ctx.lineTo(d[0], d[1]);
+    ctx.closePath();
+  }
+
+  function drawCardFace(ctx, q, art) {
+    var x0 = min(min(q[0], q[2]), min(q[4], q[6])) - 2;
+    var y0 = min(min(q[1], q[3]), min(q[5], q[7])) - 2;
+    var x1 = max(max(q[0], q[2]), max(q[4], q[6])) + 2;
+    var y1 = max(max(q[1], q[3]), max(q[5], q[7])) + 2;
+    var bw = sqrt((q[2] - q[0]) * (q[2] - q[0]) + (q[3] - q[1]) * (q[3] - q[1]));
+    var bh = sqrt((q[6] - q[0]) * (q[6] - q[0]) + (q[7] - q[1]) * (q[7] - q[1]));
+    var small = min(bw, bh);
+    if (small < 2.5) return;
+    ctx.save();
+    quadPath(ctx, [q[0], q[1]], [q[2], q[3]], [q[4], q[5]], [q[6], q[7]]);
+    ctx.clip();
+    var g = ctx.createLinearGradient(q[6], q[7], q[0], q[1]);
+    if (art.face) {
+      g.addColorStop(0, "#fffdf7");
+      g.addColorStop(0.45, "#f6eeda");
+      g.addColorStop(1, "#e2d5b8");
+    } else {
+      g.addColorStop(0, "#2c4165");
+      g.addColorStop(0.5, "#1d2c46");
+      g.addColorStop(1, "#111a2b");
+    }
+    ctx.fillStyle = g;
+    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+
+    if (art.face) {
+      quadPath(ctx, bilerp(q, 0.02, 0.74), bilerp(q, 0.98, 0.74), bilerp(q, 0.98, 1.0), bilerp(q, 0.02, 1.0));
+      ctx.fillStyle = "rgba(255,255,255,.40)";
+      ctx.fill();
+      quadPath(ctx, bilerp(q, 0.06, 0.478), bilerp(q, 0.94, 0.478), bilerp(q, 0.94, 0.522), bilerp(q, 0.06, 0.522));
+      ctx.fillStyle = "rgba(52,42,30,.55)";
+      ctx.fill();
+      var parts = [Math.floor(art.val / 7), art.val % 7];
+      var pr = clamp(small * 0.072, 0.9, 7);
+      for (var hf = 0; hf < 2; hf++) {
+        var on = PIPS_3[parts[hf]] || [];
+        var vlo = hf === 0 ? 0.60 : 0.10, vhi = hf === 0 ? 0.90 : 0.40;
+        for (var i = 0; i < on.length; i++) {
+          var p = bilerp(q, 0.26 + (on[i] % 3) * 0.24, vhi - (vhi - vlo) * (Math.floor(on[i] / 3) / 2));
+          ctx.beginPath();
+          ctx.arc(p[0], p[1], pr, 0, PI * 2);
+          ctx.fillStyle = "#241d16";
+          ctx.fill();
         }
       }
+      quadPath(ctx, bilerp(q, 0.05, 0.035), bilerp(q, 0.95, 0.035), bilerp(q, 0.95, 0.965), bilerp(q, 0.05, 0.965));
+      ctx.strokeStyle = "rgba(96,80,58,.5)";
+      ctx.lineWidth = max(1, small * 0.02);
+      ctx.stroke();
     } else {
-      add([C(-0.84, -0.86, th + 0.001), C(0.84, -0.86, th + 0.001), C(0.84, 0.86, th + 0.001), C(-0.84, 0.86, th + 0.001)], "rgb(38,54,86)", 0.07);
-      add([C(-0.46, -0.46, th + 0.002), C(0.46, -0.46, th + 0.002), C(0.46, 0.46, th + 0.002), C(-0.46, 0.46, th + 0.002)], "rgb(52,72,110)", 0.08);
+      quadPath(ctx, bilerp(q, 0.1, 0.06), bilerp(q, 0.9, 0.06), bilerp(q, 0.9, 0.94), bilerp(q, 0.1, 0.94));
+      ctx.strokeStyle = "rgba(199,164,90,.55)";
+      ctx.lineWidth = max(1, small * 0.022);
+      ctx.stroke();
+      var ct = bilerp(q, 0.5, 0.5);
+      quadPath(ctx, bilerp(q, 0.5, 0.88), bilerp(q, 0.84, 0.5), bilerp(q, 0.5, 0.12), bilerp(q, 0.16, 0.5));
+      ctx.fillStyle = "rgba(199,164,90,.18)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(199,164,90,.5)";
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(ct[0], ct[1], max(0.8, small * 0.055), 0, PI * 2);
+      ctx.fillStyle = "rgba(222,192,122,.85)";
+      ctx.fill();
     }
+    ctx.restore();
   }
 
   /* ---------- المشهد ---------- */
@@ -260,34 +361,55 @@
     addCyl(F, 0, 0, 0.01, 4.4, 3.0, 26, rgb("#242832"), 0.05);
     addCyl(F, 0, 0, 0.01, 4.36, 1.0, 26, rgb("#1d222b"), 0.05);
     addRing(F, 0, 0, 3.0, 0.1, 4.4, 26, rgb("#171b22"), 0.05);
-    /* نجفة فوق الطربيزة */
-    addCyl(F, 0, 0, 2.42, 0.012, 0.58, 5, rgb("#2a2a30"), 1);
-    addCyl(F, 0, 0, 2.24, 0.15, 0.22, 12, rgb("#3a3a44"), 1);
-    addDisc(F, 0, 0, 2.24, 0.15, 12, rgb("#8a7d5e"), 1);
+    /* نجفة معلقة فوق الطربيزة */
+    addTube(F, 0, 0, 1.98, 0.011, 1.02, 5, rgb("#2a2a30"), 1);
+    addTube(F, 0, 0, 1.935, 0.036, 0.045, 10, rgb("#4a4132"), 1);
+    addTube(F, 0, 0, 1.895, 0.062, 0.040, 14, rgb("#6d6047"), 1);
+    addTube(F, 0, 0, 1.845, 0.108, 0.050, 16, rgb("#7c6d50"), 1);
+    addTube(F, 0, 0, 1.760, 0.168, 0.085, 16, rgb("#8a7a58"), 1);
+    addTube(F, 0, 0, 1.735, 0.172, 0.025, 16, rgb("#5d5340"), 1);
+    addDisc(F, 0, 0, 1.742, 0.150, 16, rgb("#ffe7b4"), 1);
+    addDisc(F, 0, 0, 1.736, 0.062, 12, rgb("#fff6dd"), 1);
   }
 
   function buildTable(F) {
-    /* ظل */
-    addDisc(F, 0, 0, 0.012, 1.15, 22, rgb("#151a20"), 1);
-    /* رجلين */
-    for (var k = 0; k < 4; k++) {
-      var a = PI / 4 + k * PI / 2;
-      addBox(F, cos(a) * 0.58, sin(a) * 0.58, 0, 0.085, 0.085, TABLE_TOP - 0.16, a, WOOD_D, 1);
-      addBox(F, cos(a) * 0.58, sin(a) * 0.58, 0, 0.14, 0.14, 0.05, a, WOOD_D, 1);
+    var k, a, i, SEG = 24;
+    /* ظل تحتها على الأرض */
+    addDisc(F, 0, 0, 0.010, 1.36, 26, rgb("#0e1319"), 0.16);
+    addRing(F, 0, 0, 0.011, 1.08, 1.30, 26, rgb("#141b23"), 0.16);
+
+    /* رجلين مخروطة */
+    for (k = 0; k < 4; k++) {
+      a = PI / 4 + k * PI / 2;
+      var lx = cos(a) * 0.54, ly = sin(a) * 0.54;
+      addDisc(F, lx, ly, 0.001, 0.074, 10, rgb("#241809"), 0.16);
+      addTube(F, lx, ly, 0.001, 0.072, 0.032, 10, WOOD_D, 1);
+      addTube(F, lx, ly, 0.033, 0.042, 0.278, 10, WOOD_L, 1);
+      addTube(F, lx, ly, 0.311, 0.058, 0.055, 10, WOOD, 1);
+      addTube(F, lx, ly, 0.366, 0.036, 0.230, 10, WOOD_L, 1);
+      addTube(F, lx, ly, 0.596, 0.062, 0.052, 10, WOOD_D, 1);
     }
-    /* حزام تحت السطح */
-    addCyl(F, 0, 0, TABLE_TOP - 0.085, TABLE_R - 0.07, 0.055, 20, rgb("#4e3423"), 1);
-    addDisc(F, 0, 0, TABLE_TOP - TABLE_TH - 0.002, TABLE_R - 0.01, 24, rgb("#3a2517"), 1);
-    /* حرف السطح */
-    addCyl(F, 0, 0, TABLE_TOP - TABLE_TH, TABLE_R, TABLE_TH, 26, WOOD, 1);
-    /* السطح */
-    addDisc(F, 0, 0, TABLE_TOP, TABLE_R, 26, WOOD_L, 1);
-    for (var i = 0; i < 4; i++) {
-      var rr = 0.18 + i * 0.17;
-      addRing(F, 0, 0, TABLE_TOP + 0.0006, rr, rr + 0.17, 24, i % 2 ? rgb("#765034") : rgb("#805838"), 1);
+
+    /* صندوق تحت السطح */
+    addTube(F, 0, 0, TABLE_TOP - 0.152, TABLE_R - 0.100, 0.092, SEG, rgb("#3f2919"), 1);
+    addRing(F, 0, 0, TABLE_TOP - 0.060, TABLE_R - 0.102, TABLE_R - 0.088, SEG, rgb("#563a23"), 1);
+
+    /* حرف السطح: شفة تحت، جسم، واستدارة لفوق */
+    addTube(F, 0, 0, TABLE_TOP - TABLE_TH - 0.012, TABLE_R - 0.030, 0.022, SEG, rgb("#33200f"), 1);
+    addTube(F, 0, 0, TABLE_TOP - TABLE_TH + 0.010, TABLE_R, 0.030, SEG, WOOD, 1);
+    addTube(F, 0, 0, TABLE_TOP - TABLE_TH + 0.040, TABLE_R, 0.015, SEG, WOOD_L, 1);
+
+    /* السطح: خشب لبره، حلقة نحاس، وجوّه لبد */
+    for (i = 0; i < 5; i++) {
+      var r0 = 0.688 + i * 0.0224;
+      addRing(F, 0, 0, TABLE_TOP + 0.0006, r0, r0 + 0.0224, SEG, i % 2 ? WOOD_G1 : WOOD_G2, 1);
     }
-    addRing(F, 0, 0, TABLE_TOP + 0.0012, TABLE_R - 0.055, TABLE_R, 26, rgb("#8d6140"), 1);
-    addDisc(F, 0, 0, TABLE_TOP + 0.0016, 0.09, 14, rgb("#6f4a2e"), 1);
+    addRing(F, 0, 0, TABLE_TOP + 0.0010, 0.664, 0.688, SEG, BRASS, 1);
+    addRing(F, 0, 0, TABLE_TOP + 0.0014, 0.654, 0.664, SEG, BRASS_L, 1);
+    addRing(F, 0, 0, TABLE_TOP + 0.0018, 0.560, 0.654, SEG, FELT_D, 1);
+    addRing(F, 0, 0, TABLE_TOP + 0.0022, 0.300, 0.560, SEG, FELT, 1);
+    addRing(F, 0, 0, TABLE_TOP + 0.0026, 0.150, 0.300, SEG, rgb("#20544a"), 1);
+    addDisc(F, 0, 0, TABLE_TOP + 0.0030, 0.150, 18, FELT_L, 1);
   }
 
   Scene.prototype.setup = function (seats, myId, st, me) {
@@ -341,24 +463,37 @@
         });
       }
     }
-    /* الكروت: قد عدد اللاعبين على الطربيزة + كارت قدام كل لاعب بعد ما يسحب */
+    /* الكروت: قد عدد اللاعبين واقفة على الطربيزة + كارت قدام كل لاعب بعد ما يسحب */
     var picks = (this.st && this.st.picks) || {};
-    for (i = 0; i < n; i++) {
-      if (picks[i] != null) continue;
-      var ca = this.seatAng(i) + PI / n * 0;
-      var cpos = [CARD_R * cos(ca), CARD_R * sin(ca)];
-      cardAt(F, cpos[0], cpos[1], TABLE_TOP + 0.004, ca + PI / 2, false, 0, 2.5);
-      this.cardHit.push({ slot: i, cx: cpos[0], cy: cpos[1], ang: ca + PI / 2 });
+    var myId = this.ids[this.myIdx], ids = this.ids;
+    function pickedSlot(k) {
+      var v = picks[ids[k]];
+      return v == null ? null : v;
     }
     for (i = 0; i < n; i++) {
-      if (picks[i] == null) continue;
+      if (pickedSlot(i) != null) continue;
+      var ca = this.seatAng(i);
+      var cpos = [CARD_R * cos(ca), CARD_R * sin(ca)];
+      pushCard(F, cpos[0], cpos[1], TABLE_TOP + 0.004, this.seatAng(this.myIdx), {
+        h: PICK_H, w: PICK_W,
+        outer: { face: false }, inner: { face: false }
+      });
+      this.cardHit.push({ slot: i, cx: cpos[0], cy: cpos[1], z: TABLE_TOP + 0.004, ang: this.seatAng(this.myIdx), h: PICK_H, w: PICK_W });
+    }
+    for (i = 0; i < n; i++) {
+      if (pickedSlot(i) == null) continue;
       var pa = this.seatAng(i);
       var ppos = [HAND_R * cos(pa), HAND_R * sin(pa)];
-      var val = (this.st.values && this.st.values[this.ids[i]]) || 0;
-      var isDown = this.st.down && this.st.down[this.ids[i]];
-      cardAt(F, ppos[0], ppos[1], TABLE_TOP + 0.004, pa + PI / 2, !!isDown, val, 2.5, CARD_HL * 0.9, CARD_HW * 0.9);
+      var isDown = !!(this.st.down && this.st.down[this.ids[i]]);
+      var mine = this.ids[i] === myId;
+      var val = mine ? ((this.me && this.me.card) || 0)
+                     : ((this.st.values && this.st.values[this.ids[i]]) || 0);
+      pushCard(F, ppos[0], ppos[1], TABLE_TOP + 0.004, pa, {
+        h: HELD_H, w: HELD_W,
+        outer: (mine || isDown) ? { face: true, val: val } : { face: false },
+        inner: isDown ? { face: true, val: val } : { face: false }
+      });
     }
-
     this.cam.pos = this.seatPos(this.myIdx, CAM_R, CAM_H);
     if (this.cam.yaw == null) this.cam.yaw = 0;
   };
@@ -491,6 +626,19 @@
       list.push({ z: dc[2] - (it.bias || 0), layer: layer, dot: [ds[0], ds[1], max(0.8, it.r * cam.focal / max(0.3, dd))], c: it.c });
       return;
     }
+    if (it.kind === "face") {
+      var fq = [], fz = 0;
+      for (i = 0; i < 4; i++) {
+        var fc = cam.toCam(it.p[i]);
+        if (fc[2] < NEAR) return;
+        var fs = cam.project(fc);
+        if (!fs) return;
+        fq.push(fs[0], fs[1]);
+        fz += fc[2];
+      }
+      list.push({ z: fz / 4 - (it.bias || 0), layer: layer, face: it.art, q: fq });
+      return;
+    }
     var cs = [], all = true, any = false;
     for (i = 0; i < pts.length; i++) {
       var c = cam.toCam(pts[i]);
@@ -575,20 +723,22 @@
     ctx.stroke();
   }
 
-  Scene.prototype.cardQuad = function (ch) {
-    var ux = cos(ch.ang), uy = sin(ch.ang), vx = -uy, vy = ux;
-    var signs = [[-1, -1], [1, -1], [1, 1], [-1, 1]], pts = [], zs = 0, i;
-    for (i = 0; i < 4; i++) {
-      var p = [ch.cx + ux * CARD_HL * signs[i][0] + vx * CARD_HW * signs[i][1],
-               ch.cy + uy * CARD_HL * signs[i][0] + vy * CARD_HW * signs[i][1], TABLE_TOP + 0.004];
-      var c = this.cam.toCam(p);
-      if (c[2] < NEAR) return null;
-      var s = this.cam.project(c);
-      if (!s) return null;
-      pts.push([s[0], s[1]]);
-      zs += c[2];
+  Scene.prototype.cardQuads = function (ch) {
+    var g = cardPts(ch.cx, ch.cy, ch.z, ch.ang, ch.h, ch.w);
+    var out = [], f, i;
+    for (f = 0; f < 2; f++) {
+      var face = f === 0 ? g.outer : g.inner, pts = [], zs = 0, ok = true;
+      for (i = 0; i < 4; i++) {
+        var c = this.cam.toCam(face[i]);
+        if (c[2] < NEAR) { ok = false; break; }
+        var s = this.cam.project(c);
+        if (!s) { ok = false; break; }
+        pts.push([s[0], s[1]]);
+        zs += c[2];
+      }
+      if (ok) out.push({ pts: pts, z: zs / 4 });
     }
-    return { pts: pts, z: zs / 4 };
+    return out;
   };
   function inQuad(px, py, q) {
     var inside = false;
@@ -663,9 +813,10 @@
         if (gc[2] > NEAR) {
           var gs = cam.project(gc);
           if (gs) {
-            var rr = 0.085 * cam.focal / gc[2];
+            var rr = 0.105 * cam.focal / gc[2];
             var rg = ctx.createRadialGradient(gs[0], gs[1], 0, gs[0], gs[1], rr);
-            rg.addColorStop(0, "rgba(255,214,140,.30)");
+            rg.addColorStop(0, "rgba(255,214,140,.40)");
+            rg.addColorStop(0.55, "rgba(255,206,126,.16)");
             rg.addColorStop(1, "rgba(255,214,140,0)");
             ctx.fillStyle = rg;
             ctx.beginPath(); ctx.arc(gs[0], gs[1], rr, 0, PI * 2); ctx.fill();
@@ -711,6 +862,8 @@
         ctx.lineTo(o.x1 - nx * h1 * 0.4 - 1.2, o.y1 - ny * h1 * 0.4 - 1.2);
         ctx.stroke();
         ctx.globalAlpha = 1;
+      } else if (o.face) {
+        drawCardFace(ctx, o.q, o.face);
       } else if (o.head) {
         drawHead(ctx, o.head, o.x, o.y, o.r);
       }
@@ -800,9 +953,10 @@
   Scene.prototype.tapAt = function (px, py) {
     var best = null;
     for (var i = 0; i < this.cardHit.length; i++) {
-      var q = this.cardQuad(this.cardHit[i]);
-      if (!q) continue;
-      if (inQuad(px, py, q.pts) && (!best || q.z < best.z)) best = { slot: this.cardHit[i].slot, z: q.z };
+      var qs = this.cardQuads(this.cardHit[i]);
+      for (var k = 0; k < qs.length; k++) {
+        if (inQuad(px, py, qs[k].pts) && (!best || qs[k].z < best.z)) best = { slot: this.cardHit[i].slot, z: qs[k].z };
+      }
     }
     if (best && this.onPick) this.onPick(best.slot);
   };
@@ -1192,3 +1346,4 @@
     _scene: function () { return WK.scene; }
   };
 })();
+
