@@ -1,24 +1,16 @@
-/* online-guard.js — honest status messages for لمه أونلاين when the peer link cannot open. */
+/* online-guard.js — kept for pages that still load it.
+   The real retry path and the plain failure messages now live in online.js:
+   it watches each connection attempt, retries it, and says what failed. This
+   file used to put a message on screen after 12 seconds whether or not the
+   attempt was still going, which made a slow-but-working connection look dead.
+   It now does nothing unless online.js never loaded at all. */
 (function () {
   "use strict";
-  var started = Date.now();
-  var warned = false;
-  var MSG = "مش قادر يتم الاتصال بين الجهازين. سيرفر الغرف المجاني شغال، بس الاتصال المباشر بين المتصفحين ما نجحش — ده بيحصل على بعض شبكات الموبايل والواي فاي المقيّدة. جرّب شبكة تانية (واي فاي) أو خلي صاحبك يعمل الغرفة.";
-  function banner(text) {
-    var b = document.getElementById("banner");
-    if (!b) return;
-    b.textContent = text;
-    b.hidden = false;
-  }
   setInterval(function () {
-    var a = window.__online && window.__online.app;
-    if (!a || warned) return;
-    if (a.conn && a.conn.open) return;
-    if (!a.conn) return;
-    if (Date.now() - started < 12000) return;
-    warned = true;
-    banner(MSG);
-    var pill = document.getElementById("netPill");
-    if (pill) { pill.textContent = "الاتصال ما تمّش"; pill.className = "on-pill is-bad"; }
-  }, 1500);
+    if (window.__online) return;
+    var b = document.getElementById("banner");
+    if (!b || !b.hidden) return;
+    b.textContent = "الصفحة ما اشتغلتش صح. اعمل refresh، ولو المشكلة فضلت قوللي.";
+    b.hidden = false;
+  }, 5000);
 })();
