@@ -483,12 +483,17 @@
     for (i = 0; i < n; i++) {
       if (pickedSlot(i) == null) continue;
       var pa = this.seatAng(i);
+      /* الكارت بيبقى قدام صاحبه، بس بيلف شوية ناحية الكاميرا عشان يبان */
+      var camA = this.seatAng(this.myIdx), da = pa - camA;
+      while (da > PI) da -= PI * 2;
+      while (da < -PI) da += PI * 2;
+      var pAng = pa - clamp(da * 0.34, -0.60, 0.60);
       var ppos = [HAND_R * cos(pa), HAND_R * sin(pa)];
       var isDown = !!(this.st.down && this.st.down[this.ids[i]]);
       var mine = this.ids[i] === myId;
       var val = mine ? ((this.me && this.me.card) || 0)
                      : ((this.st.values && this.st.values[this.ids[i]]) || 0);
-      pushCard(F, ppos[0], ppos[1], TABLE_TOP + 0.004, pa, {
+      pushCard(F, ppos[0], ppos[1], TABLE_TOP + 0.004, pAng, {
         h: HELD_H, w: HELD_W,
         outer: (mine || isDown) ? { face: true, val: val } : { face: false },
         inner: isDown ? { face: true, val: val } : { face: false }
