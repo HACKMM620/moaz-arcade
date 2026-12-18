@@ -1,0 +1,4 @@
+{
+  "_note": "سيرفرات إضافية للاتصال (TURN). ضيف هنا حساب Cloudflare Realtime TURN أو Metered لو عايز طريق على 443/TCP أو TLS بيعدّي من الشبكات اللي قافلة UDP. الشكل: { \"iceServers\": [ { \"urls\": \"turns:host:443\", \"username\": \"...\", \"credential\": \"...\" } ] }",
+  "iceServers": []
+}
