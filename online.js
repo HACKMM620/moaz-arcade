@@ -125,7 +125,8 @@
   var GAMES = {
     penalties: { name: "ضربات الجزاء", icon: "⚽", line: "٢ لـ١٠ لاعبين — اللي بيسدد واللي بيحرس والباقي بيتفرج" },
     chess: { name: "شطرنج", icon: "♟", line: "لاعبين — والباقي بيتفرج" },
-    mafia: { name: "القاتل", icon: "🔪", line: "٤ لاعبين وأكتر — ليل ونهار وتصويت" }
+    mafia: { name: "القاتل", icon: "🔪", line: "٤ لاعبين وأكتر — ليل ونهار وتصويت" },
+    wink: { name: "غمزة", icon: "👀", line: "٣ لاعبين وأكتر — كل واحد بيبص حوالين يدور على الغماز" }
   };
 
   var app = {
@@ -547,6 +548,14 @@
     } else if (app.g.type === "mafia") {
       app.g.alive = app.g.alive.filter(function (x) { return x !== id; });
       if (app.g.phase === "night" && app.g.roles[id] === "killer") mafCheckWin();
+    } else if (app.g.type === "wink") {
+      var w = app.g;
+      w.seats = w.seats.filter(function (x) { return x !== id; });
+      delete w.down[id]; delete w.out[id];
+      if (w.winker === id || w.seats.length < 3) {
+        w.winner = "aborted"; w.phase = "over";
+        w.log.push("اللعبة اتوقفت — لاعب خرج.");
+      }
     }
   }
 
@@ -555,6 +564,7 @@
     if (app.g.type === "penalties") penAction(pid, msg);
     else if (app.g.type === "chess") chessAction(pid, msg);
     else if (app.g.type === "mafia") mafAction(pid, msg);
+    else if (app.g.type === "wink") { if (window.Wink && window.Wink.action(app.g, pid, msg)) pushRoom(true); }
   }
 
   function publicState() {
@@ -562,6 +572,7 @@
     if (app.g.type === "penalties") return penPublic();
     if (app.g.type === "chess") return chessPublic();
     if (app.g.type === "mafia") return mafPublic();
+    if (app.g.type === "wink") return window.Wink.pub(app.g);
     return null;
   }
   function privateFor(id) {
@@ -569,6 +580,7 @@
     if (app.g.type === "penalties") return penPriv(id);
     if (app.g.type === "chess") return chessPriv(id);
     if (app.g.type === "mafia") return mafPriv(id);
+    if (app.g.type === "wink") return window.Wink.priv(app.g, id);
     return null;
   }
 
@@ -578,12 +590,14 @@
     if (game === "penalties" && ids.length < 2) { showBanner("ضربات الجزاء محتاجة لاعبين على الأقل."); return; }
     if (game === "chess" && ids.length < 2) { showBanner("الشطرنج محتاج لاعبين."); return; }
     if (game === "mafia" && ids.length < 4) { showBanner("القاتل محتاج ٤ لاعبين على الأقل."); return; }
+    if (game === "wink" && ids.length < 3) { showBanner("غمزة محتاجة ٣ لاعبين على الأقل."); return; }
     hideBanner();
     app.room.game = game;
     app.room.started = true;
     if (game === "penalties") penInit(ids);
     else if (game === "chess") chessInit(ids);
-    else mafInit(ids);
+    else if (game === "mafia") mafInit(ids);
+    else winkInit(ids);
     app.screen = "game";
     pushRoom(true);   // host enters the game with everyone else, no wait
   }
@@ -845,6 +859,47 @@
     return { role: g.roles[id] || null, alive: g.alive.indexOf(id) >= 0, myPick: g.picks[id] || null, myVote: g.votes[id] || null };
   }
 
+  /* ---- غمزة ---------------------------------------------------------------
+     اللعبة نفسها في wink.js: المشهد 3D بمنظور الشخص الأول ومنطق اللعبة عند
+     المضيف. هنا التوصيل بس: الغرفة بتبعت الحالة العامة للكل، وكل لاعب بياخد
+     ورقته هو بس في الجزء الخاص. */
+  function winkNames() {
+    var map = {};
+    ((app.room && app.room.players) || []).forEach(function (p) { map[p.id] = p.name; });
+    return map;
+  }
+  function winkInit(ids) {
+    app.g = window.Wink.init(ids);
+    app.g.names = winkNames();
+  }
+  function winkSend(msg) {
+    if (!app.room || !app.room.started || !app.g || app.g.type !== "wink") return;
+    if (app.isHost) {
+      if (window.Wink.action(app.g, app.meId, msg)) pushRoom(true);
+    } else if (app.conn && app.conn.open) {
+      app.conn.send({ t: "act", a: msg.a, kind: msg.kind, to: msg.to });
+    }
+  }
+  function winkRender(st) {
+    if (!window.Wink) return;
+    if (app.g) app.g.names = winkNames();
+    window.Wink.render(view, st, app.priv || {}, {
+      meId: app.meId, isHost: app.isHost,
+      name: function (id) { return playerName(id); },
+      chatHtml: chatBlock,
+      send: winkSend,
+      restart: function () {
+        if (!app.isHost || !app.g) return;
+        window.Wink.action(app.g, app.meId, { a: "again" });
+        pushRoom(true);
+      }
+    });
+  }
+  if (window.Wink) window.Wink._setRefresh(function () {
+    var st = app.room && app.room.state;
+    if (st && st.type === "wink") winkRender(st);
+  });
+
   function render() {
     var st0 = app.room && app.room.state;
     if (pen && (app.screen !== "game" || !st0 || st0.type !== "penalties")) penTeardown();
@@ -877,7 +932,7 @@
       "</div>" +
       '<div class="on-card"><h2>الشبكة</h2><p class="on-note" id="netNote">' + esc(netNoteText()) + "</p>" +
         '<button class="on-btn on-btn-ghost" data-act="netcheck">افحص الشبكة</button></div>' +
-      '<div class="on-card"><p class="on-note">الغرف بتشيل لحد ١٠ لاعبين. ضربات الجزاء من ٢ لـ١٠، الشطرنج ٢، والقاتل من ٤ وأكتر. والباقي في الغرفة بيتفرج.</p></div>';
+      '<div class="on-card"><p class="on-note">الغرف بتشيل لحد ١٠ لاعبين. ضربات الجزاء من ٢ لـ١٠، الشطرنج ٢، القاتل من ٤ وأكتر، وغمزة من ٣ وأكتر. والباقي في الغرفة بيتفرج.</p></div>';
   }
 
   function renderLobby() {
@@ -919,6 +974,7 @@
       '<span class="on-tag">' + esc(app.myName || "انت") + "</span>" +
       "</div></div>";
     if (st.type === "penalties") { penRender(st); return; }
+    if (st.type === "wink") { winkRender(st); return; }
     var body = st.type === "chess" ? chessView(st) : mafView(st);
     view.innerHTML = head + body + chatBlock();
   }
