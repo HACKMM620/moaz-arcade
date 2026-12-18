@@ -274,16 +274,9 @@ function Od(e,r,u){const a=Math.floor(e.sampleRate*r),o=e.createBuffer(1,a,e.sam
           if (canvas.setPointerCapture) { try { canvas.setPointerCapture(ev.pointerId); } catch (e) {} }
           return;
         }
-        if (self.ophase === "fly" && self.isKeeper && !self.dived) {
-          var w = self.unproject(p.x, p.y, Qe);
-          var x = ht(w.x, -3.5, 3.5), y = ht(w.y, 0.2, 2.35);
-          self.dived = true;
-          self.kp.tx = x;
-          self.kp.ty = y;
-          self.kp.start = self.time;
-          lt.glove();
-          if (self.opts.onDive) self.opts.onDive(x, y);
-        }
+        // The keeper no longer taps the goal: the room sends one of three
+        // zones while the shooter is still aiming, so there is no race
+        // against a ball that arrives in under a second.
       };
       this.onMove = function (ev) {
         if (!self.drag.on || self.ophase !== "aim") return;
@@ -370,7 +363,6 @@ function Od(e,r,u){const a=Math.floor(e.sampleRate*r),o=e.createBuffer(1,a,e.sam
     }
 
     setDive(x, y) {
-      if (this.dived && this.ophase !== "fly") return;
       this.dived = true;
       this.kp.tx = x;
       this.kp.ty = y;

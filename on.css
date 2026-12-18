@@ -133,6 +133,19 @@ body.on-body {
 .pk-curve[disabled] { opacity: .35; }
 .pk-stage #penFlash { position: absolute; inset: 0; pointer-events: none; }
 
+/* اختيار ناحية الحارس: تلات زراير كبار تحت الملعب، شمال / النص / يمين */
+.pk-zones { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; direction: ltr; }
+.pk-zones[hidden] { display: none; }
+.pk-zone {
+  min-height: 54px; border-radius: 16px; border: 1px solid rgba(255,255,255,.14);
+  background: rgba(255,255,255,.05); color: #eef3f8; font: inherit;
+  font-size: 15px; font-weight: 700; letter-spacing: -.01em; cursor: pointer;
+}
+.pk-zone:active { transform: scale(.98); }
+.pk-zone.is-on { border-color: rgba(244,207,122,.65); background: rgba(244,207,122,.18); color: #ffe6a6; }
+.pk-zone[disabled] { opacity: .45; }
+.pk-zone[disabled].is-on { opacity: .9; }
+
 /* شاشة الرئيسية: تبويبين (إنشاء / انضمام) + غرف جنبك */
 .on-tabs {
   display: flex; gap: 6px; padding: 4px; border-radius: 14px;
