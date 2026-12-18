@@ -136,6 +136,10 @@
   }
 
   function flushRoom() {
+    // The host draws its own screen from the same room object it sends out.
+    // Without this the host's copy never carries .state, so its own game view
+    // had nothing to draw and it fell back to the waiting room.
+    if (app.room) app.room.state = app.room.started ? publicState() : null;
     var pub = publicRoom();
     Object.keys(app.conns).forEach(function (id) {
       var c = app.conns[id];
@@ -406,7 +410,7 @@
     else if (game === "chess") chessInit(ids);
     else mafInit(ids);
     app.screen = "game";
-    pushRoom();
+    pushRoom(true);   // host enters the game with everyone else, no wait
   }
 
   function restart() {
@@ -415,7 +419,7 @@
     app.room.game = null;
     app.g = null;
     app.screen = "lobby";
-    pushRoom();
+    pushRoom(true);
   }
 
   function penInit(ids) {
@@ -642,6 +646,7 @@
 
   function renderGame() {
     var room = app.room;
+    if (room && app.isHost && room.started && !room.state) room.state = publicState();
     if (!room || !room.state) { app.screen = "lobby"; renderLobby(); return; }
     setPill(app.isHost ? "المضيف" : "متصل", "ok");
     var st = room.state;
