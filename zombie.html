@@ -10,7 +10,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <title>شوتر الزومبي — لمه</title>
 <link rel="stylesheet" href="main.css?v=2026.12.18-2200">
-<link rel="stylesheet" href="zombie.css?v=2026.12.18-2145">
+<link rel="stylesheet" href="zombie.css?v=2026.12.18-2225">
 <link rel="stylesheet" href="motion.css?v=2026.12.18-2200">
 <link rel="manifest" href="manifest.json">
 <meta name="mobile-web-app-capable" content="yes">
@@ -41,7 +41,10 @@
       <div class="zg-wave">الموجة <b id="waveText">١</b></div>
     </div>
     <div class="zg-hud-row2">
-      <canvas id="minimap" width="96" height="96"></canvas>
+      <div class="zg-mapbox">
+        <canvas id="minimap" width="96" height="96"></canvas>
+        <button type="button" class="zg-mapbtn" id="mapBtn" aria-label="خريطة المنطقة">🗺 خريطة</button>
+      </div>
       <div class="zg-hud-right">
         <div class="zg-score">نقط: <b id="scoreText">٠</b></div>
         <button type="button" class="zg-snd" id="sndBtn" aria-label="الصوت">🔊</button>
@@ -60,18 +63,37 @@
     </div>
   </div>
   <div class="zg-aimhint" id="aimHint" aria-hidden="true">اسحب هنا للتصويب بس — النار بتروح لوحدها على الزومبي</div>
+  <div class="zg-mapview" id="mapView" hidden>
+    <div class="zg-mapcard">
+      <canvas id="bigmap" width="320" height="320"></canvas>
+      <div class="zg-mapinfo">
+        <div class="zg-maphead">
+          <span class="zg-mapzone" id="mapZone">—</span>
+          <span class="zg-mapwave" id="mapWave"></span>
+        </div>
+        <div class="zg-maplegend">
+          <span><i class="lg-you"></i>انت</span>
+          <span><i class="lg-z"></i>زومبي</span>
+          <span><i class="lg-loot"></i>إمدادات</span>
+        </div>
+        <p class="zg-mapnote">اللعبة واقفة وانت بتقرا الخريطة. المناطق المكتوبة اسمها هي اللي حواليك.</p>
+        <button type="button" class="zg-mapclose" id="mapClose">رجوع للّعب</button>
+      </div>
+    </div>
+  </div>
   <div class="zg-menu" id="menu">
     <div class="zg-card">
       <p class="zg-kicker">شوتر الزومبي</p>
       <h1>المدينة بقت زومبي</h1>
-      <p>خريطة كبيرة وأرض عشب ومباني تدخلها. جوه البيوت صناديق خشب فيها إمدادات، وموجات ورا موجات.</p>
+      <p>مدينة كبيرة على ٦٤ بلوك، فيها شوارع وميادين وحدائق ومباني تدخلها. زومبي أكتر في كل موجة، زعماء كل ٥ موجات، وهجمات مباغتة في النص. الصناديق الخشب ملهاش علامة — دوّر عليها جوه البيوت.</p>
       <ul class="zg-how">
         <li>حرّك بالعصاية اللي تحت شمال.</li>
         <li>اسحب بإصبعك على نص الشاشة اليمين للتصويب — والنار بتروح لوحدها أول ما العلامة تقع على زومبي. اللمس لوحده مش بيضرب.</li>
         <li>المخزن بيعبّي لوحده لما يفضى، وانت بتقدر تضرب وانت بتعبّي أو بتفتح صندوق.</li>
         <li>فيه صوت: ضرب، تعبئة، زومبي بيزعّق، وخطوات. زرار 🔊 فوق على اليمين بيسكّت الصوت.</li>
         <li>خانات الأسلحة تحت على اليمين: دوس على السلاح اللي عايزه وانت بتلعب.</li>
-        <li>قرّب من أي صندوق خشب واضغط «افتح الصندوق» تاخد اللي جواه.</li>
+        <li>قرّب من أي صندوق خشب واضغط «افتح الصندوق» تاخد اللي جواه. الصناديق مش متعلَّم عليها، فبراحتك تدوّر.</li>
+        <li>اضغط على الخريطة الصغيرة تحت (أو زرار «خريطة») تشوف خريطة المدينة كلها وأسماء المناطق وانت فين. اللعبة بتقف وانت بتقراها.</li>
       </ul>
       <button type="button" class="zg-btn zg-btn-go" id="startBtn">ابدأ</button>
     </div>
@@ -86,7 +108,7 @@
     </div>
   </div>
 </div>
-<script src="zombie.js?v=2026.12.18-2145" data-build="2026.12.18-2145"></script>
+<script src="zombie.js?v=2026.12.18-2225" data-build="2026.12.18-2225"></script>
 <script src="motion.js?v=2026.12.18-2200"></script>
 <script src="pwa.js?v=2026.12.18-2300"></script>
 </body>

@@ -1,7 +1,7 @@
 /* zombie.js — 3D raycasting zombie shooter for لمه */
 (function () {
   "use strict";
-  var BUILD = "2026.12.18-2145";
+  var BUILD = "2026.12.18-2225";
   // If this file was loaded by a stale copy of the page (no ?v= on the script
   // tag), the phone is holding an old build. Reload once onto a versioned URL
   // so the browser has to fetch the current files.
@@ -42,10 +42,29 @@
   var aimHint = document.getElementById("aimHint");
   var hintShown = false;
   var zgEl = document.querySelector(".zg");
+  var mapView = document.getElementById("mapView");
+  var bigMap = document.getElementById("bigmap");
+  var mapZone = document.getElementById("mapZone");
+  var mapWave = document.getElementById("mapWave");
 
-  var MAP_W = 64, MAP_H = 64;
+  var MAP_W = 130, MAP_H = 130;
   var map = new Uint8Array(MAP_W * MAP_H);
   var flow = new Int16Array(MAP_W * MAP_H);
+
+  // ---------- performance: every phone gets the fastest it can hold ----------
+  // Three quality steps. The loop measures real frame times and walks up or
+  // down between them, so a weak phone drops resolution and effects instead of
+  // stuttering, and a strong one is pushed to the display's own refresh rate.
+  var QUALITY = [
+    { scale: 0.60, maxZombies: 26, colStep: 2, floorX: 3, floorY: 3, particleCap: 90,  smokeCap: 10, mapHz: 6 },
+    { scale: 0.80, maxZombies: 46, colStep: 1, floorX: 2, floorY: 2, particleCap: 150, smokeCap: 22, mapHz: 8 },
+    { scale: 1.00, maxZombies: 70, colStep: 1, floorX: 1, floorY: 2, particleCap: 220, smokeCap: 40, mapHz: 10 }
+  ];
+  var PERF = {
+    level: 1, scale: 0.8, colStep: 1, floorX: 2, floorY: 2,
+    particleCap: 150, smokeCap: 22, mapHz: 8, maxZombies: 46
+  };
+  var perf = { ema: 16.7, cost: 0, warm: 0, samples: 0, refresh: 16.7, minDelta: 999, cooldown: 0, bias: 1, fps: 60 };
 
   var AR = "٠١٢٣٤٥٦٧٨٩";
   function ar(n) { return String(Math.round(n)).replace(/[0-9]/g, function (d) { return AR[+d]; }); }
@@ -392,7 +411,7 @@
       g.beginPath(); g.moveTo(7, 31); g.lineTo(57, 31); g.moveTo(7, 47); g.lineTo(57, 47); g.stroke();
       g.strokeStyle = "#a8824d"; g.lineWidth = 2;
       g.beginPath(); g.moveTo(15, 20); g.lineTo(15, 58); g.moveTo(49, 20); g.lineTo(49, 58); g.stroke();
-      g.fillStyle = "#d8b03a"; g.fillRect(29, 27, 7, 6);
+      g.fillStyle = "#8b6b3a"; g.fillRect(29, 27, 7, 6);
     } else {
       g.fillStyle = "#6b4c2a"; g.fillRect(7, 28, 50, 32);
       g.fillStyle = "#241a10"; g.fillRect(11, 28, 42, 9);
@@ -417,9 +436,16 @@
     var atk = frame === 4;
     var sw = frame === 0 ? 4 : frame === 1 ? 0 : frame === 2 ? -4 : 0;
     var bob = frame === 0 || frame === 2 ? 0 : 1.6;
-    var skin = kind === "brute" ? "#6e8f55" : kind === "runner" ? "#a3c67c" : "#82a869";
-    var skinDark = kind === "brute" ? "#4e6a3c" : kind === "runner" ? "#7a9a58" : "#5d7c48";
-    var cloth = kind === "brute" ? "#2a2230" : kind === "runner" ? "#3c2b20" : "#242c36";
+    var PAL = {
+      walker: ["#82a869", "#5d7c48", "#242c36"],
+      runner: ["#a3c67c", "#7a9a58", "#3c2b20"],
+      crawler: ["#c2cfab", "#95a37f", "#33261c"],
+      brute: ["#6e8f55", "#4e6a3c", "#2a2230"],
+      armored: ["#93a6b1", "#63757f", "#1d2731"],
+      boss: ["#b06350", "#743a2d", "#1a1216"]
+    };
+    var pal = PAL[kind] || PAL.walker;
+    var skin = pal[0], skinDark = pal[1], cloth = pal[2];
     var wide = kind === "brute" ? 1.22 : 1;
     var y = bob;
 
@@ -503,16 +529,13 @@
     g.fillRect(16, 48 + y, 5, 4);
     return c;
   }
-  var ZSPR = {
-    walker: [makeZombie("walker", 0), makeZombie("walker", 1), makeZombie("walker", 2), makeZombie("walker", 3)],
-    runner: [makeZombie("runner", 0), makeZombie("runner", 1), makeZombie("runner", 2), makeZombie("runner", 3)],
-    brute: [makeZombie("brute", 0), makeZombie("brute", 1), makeZombie("brute", 2), makeZombie("brute", 3)]
-  };
-  var ZATK = {
-    walker: makeZombie("walker", 4),
-    runner: makeZombie("runner", 4),
-    brute: makeZombie("brute", 4)
-  };
+  var ZKINDS = ["walker", "crawler", "runner", "brute", "armored", "boss"];
+  var ZSPR = {}, ZATK = {};
+  for (var zk = 0; zk < ZKINDS.length; zk++) {
+    var kn = ZKINDS[zk];
+    ZSPR[kn] = [makeZombie(kn, 0), makeZombie(kn, 1), makeZombie(kn, 2), makeZombie(kn, 3)];
+    ZATK[kn] = makeZombie(kn, 4);
+  }
 
   function makeLoot(type) {
     var c = document.createElement("canvas");
@@ -538,25 +561,65 @@
 
   // ---------- map ----------
   var interiors = [];
+  var zones = [];
+  var openCells = null;
+  var miniStatic = null;
+  var ZONE_NAMES = ["الميدان", "المستشفى", "السوق", "المدرسة", "الجراج", "الحدائق", "المصنع", "المحطة", "المقهى", "البنك", "المخبز", "الورشة"];
 
   function generateMap(seed) {
     var rnd = mulberry32(seed);
     var x, y, i;
     map.fill(0);
     interiors.length = 0;
+    zones.length = 0;
     for (x = 0; x < MAP_W; x++) { map[x] = 2; map[(MAP_H - 1) * MAP_W + x] = 2; }
     for (y = 0; y < MAP_H; y++) { map[y * MAP_W] = 2; map[y * MAP_W + MAP_W - 1] = 2; }
+    var zoneIdx = 0;
     for (var by = 0; by + 16 <= MAP_H - 2; by += 16) {
       for (var bx = 0; bx + 16 <= MAP_W - 2; bx += 16) {
         var kind = rnd();
-        if (kind < 0.16) {
-          for (i = 0; i < 4; i++) {
-            var cx = bx + 3 + Math.floor(rnd() * 10), cy = by + 3 + Math.floor(rnd() * 10);
-            map[cy * MAP_W + cx] = 3;
+        if (kind < 0.14) {
+          // open lot: rubble and crates, no walls, good for a firefight
+          for (i = 0; i < 5; i++) {
+            var cx = bx + 2 + Math.floor(rnd() * 12), cy = by + 2 + Math.floor(rnd() * 12);
+            if (map[cy * MAP_W + cx] === 0) map[cy * MAP_W + cx] = 3;
           }
           continue;
         }
-        var ox = bx + 4, oy = by + 4, w = 10, h = 10;
+        if (kind < 0.23) {
+          // park: fenced green with a gap and trees inside
+          for (var fy = by + 2; fy < by + 14; fy++) {
+            for (var fx = bx + 2; fx < bx + 14; fx++) {
+              var edge = fy === by + 2 || fy === by + 13 || fx === bx + 2 || fx === bx + 13;
+              if (edge && map[fy * MAP_W + fx] === 0) map[fy * MAP_W + fx] = 4;
+            }
+          }
+          for (var g2 = 0; g2 < 3; g2++) map[(by + 2) * MAP_W + bx + 5 + g2] = 0;
+          for (var t2 = 0; t2 < 8; t2++) {
+            var tx2 = bx + 4 + Math.floor(rnd() * 8), ty2 = by + 4 + Math.floor(rnd() * 8);
+            if (map[ty2 * MAP_W + tx2] === 0) map[ty2 * MAP_W + tx2] = 3;
+          }
+          interiors.push({ x0: bx + 4, y0: by + 4, x1: bx + 11, y1: by + 11 });
+          if (zoneIdx < ZONE_NAMES.length && rnd() < 0.55) zones.push({ x: bx + 8, y: by + 8, name: ZONE_NAMES[zoneIdx++] });
+          continue;
+        }
+        if (kind < 0.31) {
+          // plaza with a monument and two ways in
+          for (var pz = 0; pz < 6; pz++) {
+            map[(by + 3) * MAP_W + bx + 3 + pz] = 4;
+            map[(by + 12) * MAP_W + bx + 3 + pz] = 4;
+            map[(by + 3 + pz) * MAP_W + bx + 3] = 4;
+            map[(by + 3 + pz) * MAP_W + bx + 12] = 4;
+          }
+          map[(by + 7) * MAP_W + bx + 7] = 2;
+          map[(by + 8) * MAP_W + bx + 8] = 2;
+          map[(by + 3) * MAP_W + bx + 8] = 0;
+          map[(by + 12) * MAP_W + bx + 8] = 0;
+          if (zoneIdx < ZONE_NAMES.length) zones.push({ x: bx + 8, y: by + 8, name: ZONE_NAMES[zoneIdx++] });
+          continue;
+        }
+        // building: hollow shell with doorways and clutter
+        var ox = bx + 3, oy = by + 3, w = 11, h = 11;
         interiors.push({ x0: ox + 1, y0: oy + 1, x1: ox + w - 2, y1: oy + h - 2 });
         var wt = kind < 0.62 ? 1 : (kind < 0.86 ? 2 : 4);
         for (x = ox; x < ox + w; x++) { map[oy * MAP_W + x] = wt; map[(oy + h - 1) * MAP_W + x] = wt; }
@@ -568,24 +631,39 @@
           else if (side === 2) map[(oy + pos) * MAP_W + ox] = 0;
           else map[(oy + pos) * MAP_W + ox + w - 1] = 0;
         }
-        // street clutter around the block
-        for (var sc = 0; sc < 4; sc++) {
+        for (var sc = 0; sc < 5; sc++) {
           var sx2 = bx + 1 + Math.floor(rnd() * 14), sy2 = by + 1 + Math.floor(rnd() * 14);
           if (map[sy2 * MAP_W + sx2] === 0 && rnd() < 0.45) map[sy2 * MAP_W + sx2] = 3;
         }
         if (rnd() < 0.7) map[(oy + 3) * MAP_W + ox + 3] = 3;
         if (rnd() < 0.5) map[(oy + 6) * MAP_W + ox + 6] = 3;
         if (rnd() < 0.5) map[(oy + 6) * MAP_W + ox + 2] = 3;
+        if (zoneIdx < ZONE_NAMES.length && rnd() < 0.7) zones.push({ x: ox + 5, y: oy + 5, name: ZONE_NAMES[zoneIdx++] });
       }
     }
+    buildOpenCells();
   }
+
+  // Every walkable cell, once. Spawning then picks from this instead of
+  // guessing coordinates, so a wave never stalls the frame.
+  function buildOpenCells() {
+    var list = [];
+    for (var y = 1; y < MAP_H - 1; y++) {
+      for (var x = 1; x < MAP_W - 1; x++) {
+        if (map[y * MAP_W + x] === 0) list.push(y * MAP_W + x);
+      }
+    }
+    openCells = new Int32Array(list);
+    miniStatic = null;
+  }
+
 
   function placeCrates(rnd) {
     G.crates = [];
     var i, k, t, r, cx, cy, wx, wy, clash, c;
     for (i = 0; i < interiors.length; i++) {
       r = interiors[i];
-      var n = 1 + Math.floor(rnd() * 2);
+      var n = 1 + Math.floor(rnd() * 3);
       for (k = 0; k < n; k++) {
         for (t = 0; t < 40; t++) {
           cx = r.x0 + Math.floor(rnd() * Math.max(1, r.x1 - r.x0 + 1));
@@ -603,11 +681,12 @@
         }
       }
     }
-    for (k = 0; k < 4; k++) {
-      var sp = findOpenSpot(rnd, 7, G.player.x, G.player.y, 300);
+    for (k = 0; k < 10; k++) {
+      var sp = findOpenSpot(rnd, 8, G.player.x, G.player.y, 300);
       if (sp) G.crates.push({ x: sp.x, y: sp.y, open: 0, loot: 1 + Math.floor(rnd() * 2) });
     }
   }
+
 
   function nearestCrate() {
     var p = G.player, best = null, bestD = 1.7, i;
@@ -652,11 +731,14 @@
     return map[cy * MAP_W + cx] !== 0;
   }
 
+  var flowQueue = new Int32Array(1);
   function computeFlow(px, py) {
+    var need = MAP_W * MAP_H;
+    if (flowQueue.length !== need) flowQueue = new Int32Array(need);
     flow.fill(-1);
     var start = (py | 0) * MAP_W + (px | 0);
-    if (flow[start] === 0) return;
-    var queue = new Int32Array(MAP_W * MAP_H);
+    if (start < 0 || start >= need || map[start] !== 0) return;
+    var queue = flowQueue;
     var head = 0, tail = 0;
     flow[start] = 0; queue[tail++] = start;
     while (head < tail) {
@@ -671,15 +753,19 @@
     }
   }
 
+
   function findOpenSpot(rnd, minDist, px, py, maxTries) {
-    for (var t = 0; t < (maxTries || 400); t++) {
-      var x = 1 + Math.floor(rnd() * (MAP_W - 2)), y = 1 + Math.floor(rnd() * (MAP_H - 2));
-      if (solid(x, y)) continue;
+    if (!openCells || !openCells.length) return null;
+    var tries = Math.min(maxTries || 400, openCells.length);
+    for (var t = 0; t < tries; t++) {
+      var idx = openCells[(rnd() * openCells.length) | 0];
+      var x = idx % MAP_W, y = (idx / MAP_W) | 0;
       if (minDist && Math.hypot(x + 0.5 - px, y + 0.5 - py) < minDist) continue;
       return { x: x + 0.5, y: y + 0.5 };
     }
     return null;
   }
+
 
   // ---------- game state ----------
   var WEAPONS = {
@@ -689,11 +775,12 @@
   };
 
   var G = {
-    player: { x: 32.5, y: 32.5, ang: 0, pitch: 0, hp: 100, ammo: 12, reserve: 60, weapon: "pistol", score: 0, kills: 0,
+    player: { x: MAP_W / 2 + 0.5, y: MAP_H / 2 + 0.5, ang: 0, pitch: 0, hp: 100, ammo: 12, reserve: 60, weapon: "pistol", score: 0, kills: 0,
       owned: ["pistol"], mags: { pistol: 12 } },
     zombies: [], loot: [], crates: [], particles: [], nums: [], wave: 0, nextWaveIn: 0, running: false, over: false,
     lastShot: 0, reloading: 0, bob: 0, shake: 0, flash: 0, damage: 0, recoil: 0, reloadT: 0, nearCrate: null,
-    flowTimer: 0, rnd: mulberry32(1337), elapsed: 0, emptyT: 0
+    flowTimer: 0, rnd: mulberry32(1337), elapsed: 0, emptyT: 0,
+    paused: false, alive: 0, hordeT: 10, zone: "", zoneT: 0
   };
 
   // ---------- world helpers, particles and effects ----------
@@ -722,7 +809,7 @@
   }
   function fxSmoke(x, y, n, spread) {
     for (var i = 0; i < (n || 3); i++) {
-      if (FX.smoke.length > 40) FX.smoke.shift();
+      if (FX.smoke.length > PERF.smokeCap) FX.smoke.shift();
       FX.smoke.push({ x: x + (Math.random() - 0.5) * (spread || 8), y: y + (Math.random() - 0.5) * (spread || 8),
         vx: (Math.random() - 0.5) * 30, vy: -18 - Math.random() * 26, r: 5 + Math.random() * 9,
         life: 1, grow: 26 + Math.random() * 34 });
@@ -818,18 +905,31 @@
     }
   }
 
+  var SMOKE_SPR = null, GLOW_SPR = null, REDVIG = null;
+  var REDVIG_STOPS = [[0, "rgba(150,10,10,0)"], [0.55, "rgba(150,10,10,.12)"], [1, "rgba(150,10,10,1)"]];
+
+  // Radial effects are rendered once into sprites and blitted, instead of
+  // building a gradient per particle per frame.
+  function radialSprite(size, stops) {
+    var c = document.createElement("canvas");
+    c.width = size; c.height = size;
+    var g = c.getContext("2d");
+    var rg = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    for (var i = 0; i < stops.length; i++) rg.addColorStop(stops[i][0], stops[i][1]);
+    g.fillStyle = rg;
+    g.fillRect(0, 0, size, size);
+    return c;
+  }
+
   function drawSmoke() {
-    for (var i = 0; i < FX.smoke.length; i++) {
+    if (!SMOKE_SPR) SMOKE_SPR = radialSprite(64, [[0, "rgba(208,214,222,1)"], [1, "rgba(180,190,200,0)"]]);
+    var n = Math.min(FX.smoke.length, PERF.smokeCap);
+    for (var i = 0; i < n; i++) {
       var s = FX.smoke[i];
-      var a = clamp(s.life, 0, 1) * 0.26;
-      var g = vctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, s.r);
-      g.addColorStop(0, "rgba(208,214,222," + a + ")");
-      g.addColorStop(1, "rgba(180,190,200,0)");
-      vctx.fillStyle = g;
-      vctx.beginPath();
-      vctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-      vctx.fill();
+      vctx.globalAlpha = clamp(s.life, 0, 1) * 0.26;
+      vctx.drawImage(SMOKE_SPR, s.x - s.r, s.y - s.r, s.r * 2, s.r * 2);
     }
+    vctx.globalAlpha = 1;
   }
 
   function drawShells() {
@@ -850,32 +950,29 @@
 
   function drawMuzzleLight() {
     if (G.flash <= 0.04) return;
+    if (!GLOW_SPR) GLOW_SPR = radialSprite(128, [[0, "rgba(255,226,160,1)"], [0.45, "rgba(255,186,96,.42)"], [1, "rgba(255,160,60,0)"]]);
     var mz = G.muzzle || { x: W * 0.63, y: H * 0.8 };
     var r = Math.max(90, W * 0.42);
-    var g = vctx.createRadialGradient(mz.x, mz.y, 4, mz.x, mz.y, r);
-    g.addColorStop(0, "rgba(255,226,160," + (0.34 * G.flash) + ")");
-    g.addColorStop(0.45, "rgba(255,186,96," + (0.14 * G.flash) + ")");
-    g.addColorStop(1, "rgba(255,160,60,0)");
-    vctx.fillStyle = g;
-    vctx.fillRect(0, 0, W, H);
+    vctx.globalAlpha = clamp(G.flash, 0, 1) * 0.42;
+    vctx.drawImage(GLOW_SPR, mz.x - r, mz.y - r, r * 2, r * 2);
+    vctx.globalAlpha = 1;
   }
 
   function drawLowHp() {
     var hp = G.player.hp;
     if (hp > 38) return;
+    if (!REDVIG) REDVIG = radialSprite(256, REDVIG_STOPS);
     var pulse = 0.5 + 0.5 * Math.sin(G.elapsed * 6.2);
     var a = (1 - hp / 38) * (0.22 + 0.2 * pulse);
-    var g = vctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.24, W / 2, H / 2, Math.max(W, H) * 0.6);
-    g.addColorStop(0, "rgba(150,10,10,0)");
-    g.addColorStop(1, "rgba(150,10,10," + a + ")");
-    vctx.fillStyle = g;
-    vctx.fillRect(0, 0, W, H);
+    vctx.globalAlpha = clamp(a, 0, 1);
+    vctx.drawImage(REDVIG, 0, 0, W, H);
+    vctx.globalAlpha = 1;
   }
 
 
   function spawnParticles(wx, wy, h, count, col, spread, up) {
     for (var i = 0; i < count; i++) {
-      if (G.particles.length > 220) break;
+      if (G.particles.length > PERF.particleCap) break;
       G.particles.push({
         x: wx, y: wy, z: h,
         vx: (Math.random() - 0.5) * spread,
@@ -1230,18 +1327,23 @@
   }
 
   var W = 480, H = 300, zbuf = new Float32Array(1024);
-  // Always render at the screen's own size. Sharpness comes first: no
-  // downscaling, no area cap, no adaptive drop when a frame runs long.
+  // The canvas is rendered at PERF.scale of the screen size and stretched by
+  // CSS. The adaptive loop raises or lowers that scale to hold the frame rate.
   function resize() {
     var cw = view.clientWidth || window.innerWidth;
     var ch = view.clientHeight || window.innerHeight;
-    W = Math.max(220, Math.round(cw));
-    H = Math.max(160, Math.round(ch));
+    W = Math.max(200, Math.round(cw * PERF.scale));
+    H = Math.max(150, Math.round(ch * PERF.scale));
     view.width = W; view.height = H;
     zbuf = new Float32Array(W + 4);
     floorCanvas = null;
+    floorCtx = null;
     floorImg = null;
+    floorU32 = null;
+    skyCanvas = null;
+    if (miniStatic && G.running) drawMinimap(true);
   }
+
 
   function bumpClass(el, cls, ms) {
     if (!el) return;
@@ -1258,6 +1360,7 @@
     msgEl._t = setTimeout(function () { msgEl.classList.remove("is-on"); }, ms || 2200);
   }
 
+  var hudCache = { hp: -1, ammo: -1, reserve: -1, wave: -1, score: -1, slots: "" };
   function hud() {
     var p = G.player;
     if (reloadBtnEl) {
@@ -1265,17 +1368,24 @@
       if (busy !== reloadBusy) {
         reloadBusy = busy;
         reloadBtnEl.classList.toggle("is-busy", busy);
-        reloadBtnEl.textContent = busy ? "بيعبّي…" : "تعبئة";
+        reloadBtnEl.textContent = busy ? "يعبّي…" : "تعبئة";
       }
     }
-    hpFill.style.width = clamp(p.hp, 0, 100) + "%";
-    hpText.textContent = ar(clamp(p.hp, 0, 100));
-    ammoText.textContent = ar(p.ammo);
-    reserveText.textContent = ar(p.reserve);
-    waveText.textContent = ar(Math.max(1, G.wave));
-    scoreText.textContent = ar(p.score);
-    renderSlots();
+    var hp = clamp(p.hp, 0, 100);
+    if (hp !== hudCache.hp) {
+      hudCache.hp = hp;
+      hpFill.style.width = hp + "%";
+      hpText.textContent = ar(hp);
+    }
+    if (p.ammo !== hudCache.ammo) { hudCache.ammo = p.ammo; ammoText.textContent = ar(p.ammo); }
+    if (p.reserve !== hudCache.reserve) { hudCache.reserve = p.reserve; reserveText.textContent = ar(p.reserve); }
+    var wv = Math.max(1, G.wave);
+    if (wv !== hudCache.wave) { hudCache.wave = wv; waveText.textContent = ar(wv); }
+    if (p.score !== hudCache.score) { hudCache.score = p.score; scoreText.textContent = ar(p.score); }
+    var key = p.weapon + "|" + p.owned.join(",") + "|" + p.ammo;
+    if (key !== hudCache.slots) { hudCache.slots = key; renderSlots(); }
   }
+
 
   function startGame() {
     var rnd = G.rnd = mulberry32(20260101);
@@ -1286,10 +1396,10 @@
     for (var i = 0; i < 900; i++) {
       var s = findOpenSpot(rnd, 0, 0, 0, 5);
       if (!s) continue;
-      var d = Math.hypot(s.x - 32, s.y - 32);
+      var d = Math.hypot(s.x - MAP_W / 2, s.y - MAP_H / 2);
       if (d < bestD && !solid(s.x | 0, s.y | 0)) { bestD = d; best = s; }
     }
-    var start = best || spot || { x: 32.5, y: 32.5 };
+    var start = best || spot || { x: MAP_W / 2 + 0.5, y: MAP_H / 2 + 0.5 };
     var face = 0, faceD = 0;
     for (var a = 0; a < 4; a++) {
       var ang = a * Math.PI / 2, d = 0;
@@ -1315,6 +1425,8 @@
     G.wave = 0; G.nextWaveIn = 0.8; G.recoil = 0; G.reloadT = 0; G.nearCrate = null;
     G.running = true; G.over = false; G.reloading = 0; G.lastShot = 0;
     G.elapsed = 0; G.flowTimer = 0; G.emptyT = 0;
+    G.paused = false; G.alive = 0; G.hordeT = 9; G.zone = ""; G.zoneT = 0;
+    if (mapView) mapView.hidden = true;
     computeFlow(G.player.x, G.player.y);
     placeCrates(G.rnd);
     menu.hidden = true; overMenu.hidden = true;
@@ -1327,47 +1439,92 @@
     }
   }
 
+  var ZDEF = {
+    walker:  { hp: 78,   speed: 1.35, dmg: 10, scale: 0.82, score: 12 },
+    crawler: { hp: 36,   speed: 2.9,  dmg: 5,  scale: 0.56, score: 16 },
+    runner:  { hp: 52,   speed: 2.35, dmg: 7,  scale: 0.8,  score: 18 },
+    brute:   { hp: 200,  speed: 0.95, dmg: 16, scale: 0.98, score: 45 },
+    armored: { hp: 290,  speed: 0.82, dmg: 19, scale: 0.92, score: 65 },
+    boss:    { hp: 1500, speed: 1.02, dmg: 26, scale: 1.55, score: 320 }
+  };
+
   function spawnZombie(kind, spot) {
-    var base = kind === "brute" ? 190 : kind === "runner" ? 50 : 75;
+    var d = ZDEF[kind] || ZDEF.walker;
+    var mul = kind === "boss" ? (1 + G.wave * 0.1) : (1 + Math.max(0, G.wave - 1) * 0.09);
+    var hp = Math.round(d.hp * mul);
     var z = {
-      x: spot.x, y: spot.y, kind: kind,
-      hp: base + G.wave * 6, maxHp: base + G.wave * 6,
-      speed: kind === "runner" ? 2.35 : kind === "brute" ? 0.95 : 1.35,
-      dmg: kind === "brute" ? 16 : kind === "runner" ? 7 : 10,
-      cd: 0, anim: Math.random() * 2, hurt: 0, dead: 0
+      x: spot.x, y: spot.y, kind: kind, scale: d.scale,
+      hp: hp, maxHp: hp,
+      speed: d.speed * (1 + Math.min(0.35, G.wave * 0.012)),
+      dmg: d.dmg + Math.min(14, Math.floor(G.wave * 0.7)),
+      score: d.score,
+      cd: 0, anim: Math.random() * 2, hurt: 0, dead: 0, summon: 6
     };
     G.zombies.push(z);
     return z;
   }
 
+
   function startWave(n) {
     G.wave = n;
     G.waveClearShown = false;
+    G.hordeT = 11 + Math.random() * 7;
     SFX.wave();
     bumpClass(zgEl && zgEl.querySelector(".zg-wave"), "is-bump", 520);
-    var count = Math.min(20, 3 + n * 2);
+    var cap = PERF.maxZombies;
+    var count = Math.min(cap, 6 + Math.round(n * 3.4));
+    var boss = (n % 5 === 0);
     var kinds = [];
     for (var i = 0; i < count; i++) {
       var r = Math.random();
-      if (n >= 5 && r < 0.18) kinds.push("brute");
-      else if (n >= 3 && r < 0.55) kinds.push("runner");
+      if (n >= 7 && r < 0.10) kinds.push("armored");
+      else if (n >= 4 && r < 0.30) kinds.push("brute");
+      else if (n >= 3 && r < 0.58) kinds.push("runner");
+      else if (n >= 2 && r < 0.78) kinds.push("crawler");
       else kinds.push("walker");
     }
-    kinds.forEach(function (k) {
-      var spot = findOpenSpot(Math.random, 11, G.player.x, G.player.y, 900) || findOpenSpot(Math.random, 6, G.player.x, G.player.y, 900);
-      if (spot) spawnZombie(k, spot);
-    });
-    // loot drops each wave
-    var lootCount = 3 + Math.floor(Math.random() * 3);
+    for (var k = 0; k < kinds.length; k++) {
+      var spot = findOpenSpot(Math.random, 13, G.player.x, G.player.y, 400) || findOpenSpot(Math.random, 8, G.player.x, G.player.y, 400);
+      if (spot) spawnZombie(kinds[k], spot);
+    }
+    if (boss) {
+      var bs = findOpenSpot(Math.random, 17, G.player.x, G.player.y, 600) || findOpenSpot(Math.random, 10, G.player.x, G.player.y, 500);
+      if (bs) spawnZombie("boss", bs);
+      msg("الموجة " + ar(n) + " — الزعيم طلع!", 2600);
+      SFX.over();
+    } else {
+      msg("الموجة " + ar(n) + " — " + ar(kinds.length) + " زومبي", 2200);
+    }
+    var lootCount = 3 + Math.floor(Math.random() * 3) + Math.floor(n / 3);
     for (var j = 0; j < lootCount; j++) {
-      var ls = findOpenSpot(Math.random, 3, G.player.x, G.player.y, 400);
+      var ls = findOpenSpot(Math.random, 3, G.player.x, G.player.y, 300);
       if (!ls) continue;
       var t = Math.random();
       G.loot.push({ x: ls.x, y: ls.y, type: t < 0.42 ? "ammo" : t < 0.74 ? "health" : t < 0.9 ? "shotgun" : "rifle" });
     }
-    msg("الموجة " + ar(n) + " — " + ar(count) + " زومبي", 2400);
     hud();
   }
+
+  // A surge in the middle of a wave, from one side, so it never settles into
+  // a shooting gallery.
+  function spawnHorde() {
+    var n = 3 + Math.floor(Math.random() * 4);
+    var base = Math.random() * Math.PI * 2;
+    for (var i = 0; i < n; i++) {
+      var ang = base + (Math.random() - 0.5) * 0.9;
+      var dist = 11 + Math.random() * 9;
+      var x = G.player.x + Math.cos(ang) * dist, y = G.player.y + Math.sin(ang) * dist;
+      if (solid(x | 0, y | 0)) {
+        var sp = findOpenSpot(Math.random, 10, G.player.x, G.player.y, 200);
+        if (!sp) continue;
+        x = sp.x; y = sp.y;
+      }
+      spawnZombie(Math.random() < 0.3 ? "runner" : "walker", { x: x, y: y });
+    }
+    msg("هجمة جاية!", 1700);
+    SFX.groan(0.42);
+  }
+
 
   function hasLOS(x0, y0, x1, y1) {
     var dx = x1 - x0, dy = y1 - y0;
@@ -1464,8 +1621,9 @@
           spawnParticles(z.x, z.y, 0.9, 8, "#5c0d0d", 2, 2.2);
           fxDecal(z.x, z.y, 0.02, 1.1 + Math.random() * 0.7, "rgba(88,10,10,.7)");
           p.kills++;
-          p.score += z.kind === "brute" ? 45 : z.kind === "runner" ? 18 : 12;
-          addNum(z.x, z.y, 1.0, z.kind === "brute" ? 45 : z.kind === "runner" ? 18 : 12, "#8ef0c4");
+          var pts = (ZDEF[z.kind] || ZDEF.walker).score;
+          p.score += pts;
+          addNum(z.x, z.y, 1.0, pts, "#8ef0c4");
           if (Math.random() < 0.35) G.loot.push({ x: z.x, y: z.y, type: Math.random() < 0.7 ? "ammo" : "health" });
         }
       } else {
@@ -1618,14 +1776,27 @@
 
   function updateZombies(dt) {
     var p = G.player;
+    var alive = 0;
     for (var i = 0; i < G.zombies.length; i++) {
       var z = G.zombies[i];
       if (z.dead) { z.dead += dt; continue; }
-      z.anim += dt * (z.kind === "runner" ? 7 : 4);
+      alive++;
+      z.anim += dt * (z.kind === "runner" ? 7 : z.kind === "crawler" ? 9 : 4);
       z.hurt = Math.max(0, z.hurt - dt);
       var dist = Math.hypot(p.x - z.x, p.y - z.y);
       z.atk = Math.max(0, (z.atk || 0) - dt);
       if (Math.random() < dt * 0.2) SFX.groan(clamp(1.7 - dist / 14, 0.03, 0.26));
+      if (z.kind === "boss") {
+        z.summon -= dt;
+        if (z.summon <= 0 && G.zombies.length < PERF.maxZombies + 6) {
+          z.summon = 8;
+          for (var sm = 0; sm < 2; sm++) {
+            var sp2 = findOpenSpot(Math.random, 2, z.x, z.y, 40);
+            if (sp2) spawnZombie(Math.random() < 0.4 ? "runner" : "walker", sp2);
+          }
+          SFX.groan(0.4);
+        }
+      }
       var tx = p.x, ty = p.y;
       if (dist > 5 || !hasLOS(z.x, z.y, p.x, p.y)) {
         var cx = z.x | 0, cy = z.y | 0;
@@ -1664,8 +1835,17 @@
         }
       }
     }
-    G.zombies = G.zombies.filter(function (z) { return !(z.dead && z.dead > 1.2); });
+    // compact in place so no array is allocated per frame
+    var w = 0;
+    for (i = 0; i < G.zombies.length; i++) {
+      var zz = G.zombies[i];
+      if (zz.dead && zz.dead > 1.2) continue;
+      G.zombies[w++] = zz;
+    }
+    G.zombies.length = w;
+    G.alive = alive;
   }
+
 
   function gameOver() {
     G.over = true; G.running = false;
@@ -1675,35 +1855,74 @@
   }
 
   // ---------- render ----------
-  function drawSky(horizon) {
-    var hy = Math.max(1, horizon);
-    var g1 = vctx.createLinearGradient(0, 0, 0, hy);
+  var skyCanvas = null, MOON_SPR = null;
+
+  function makeMoon() {
+    var c = document.createElement("canvas");
+    c.width = 128; c.height = 128;
+    var g = c.getContext("2d");
+    var rg = g.createRadialGradient(64, 64, 2, 64, 64, 64);
+    rg.addColorStop(0, "rgba(214,232,255,.55)");
+    rg.addColorStop(0.32, "rgba(176,208,244,.20)");
+    rg.addColorStop(1, "rgba(150,190,240,0)");
+    g.fillStyle = rg;
+    g.fillRect(0, 0, 128, 128);
+    g.beginPath();
+    g.arc(64, 64, 13, 0, Math.PI * 2);
+    g.fillStyle = "rgba(232,242,255,.95)";
+    g.fill();
+    return c;
+  }
+
+  // The sky is drawn once into a tall strip and blitted, instead of building
+  // two gradients on every frame.
+  function buildSky() {
+    skyCanvas = document.createElement("canvas");
+    skyCanvas.width = Math.max(2, W);
+    skyCanvas.height = Math.max(2, H * 2);
+    var g = skyCanvas.getContext("2d");
+    var g1 = g.createLinearGradient(0, 0, 0, H);
     g1.addColorStop(0, "#080f1a");
     g1.addColorStop(0.45, "#16243a");
     g1.addColorStop(0.78, "#2c4258");
     g1.addColorStop(1, "#47617a");
-    vctx.fillStyle = g1;
-    vctx.fillRect(0, 0, W, hy);
-    var mx = W * 0.74, my = hy * 0.24;
-    var mg = vctx.createRadialGradient(mx, my, 2, mx, my, Math.max(40, W * 0.22));
-    mg.addColorStop(0, "rgba(214,232,255,.5)");
-    mg.addColorStop(0.35, "rgba(170,205,240,.16)");
-    mg.addColorStop(1, "rgba(150,190,240,0)");
-    vctx.fillStyle = mg;
-    vctx.fillRect(0, 0, W, hy);
-    vctx.beginPath();
-    vctx.arc(mx, my, Math.max(6, W * 0.028), 0, Math.PI * 2);
-    vctx.fillStyle = "rgba(226,238,255,.85)";
-    vctx.fill();
+    g.fillStyle = g1;
+    g.fillRect(0, 0, W, H);
+    g.fillStyle = "#47617a";
+    g.fillRect(0, H, W, H);
+    var rnd = mulberry32(9091);
+    for (var i = 0; i < 170; i++) {
+      var sx = rnd() * W, sy = rnd() * H * 0.78;
+      g.fillStyle = "rgba(226,238,255," + (0.12 + rnd() * 0.5).toFixed(2) + ")";
+      var sz = rnd() < 0.85 ? 1 : 1.8;
+      g.fillRect(sx, sy, sz, sz);
+    }
   }
 
-  var floorCanvas = null, floorCtx = null, floorImg = null;
+  function drawSky(horizon) {
+    var hy = Math.max(1, Math.min(H, horizon));
+    if (!skyCanvas || skyCanvas.width !== Math.max(2, W) || skyCanvas.height !== Math.max(2, H * 2)) buildSky();
+    vctx.drawImage(skyCanvas, 0, H - hy, W, hy, 0, 0, W, hy);
+    if (!MOON_SPR) MOON_SPR = makeMoon();
+    var my = hy * 0.24, mx = W * 0.74;
+    var ms = Math.max(46, W * 0.42);
+    vctx.drawImage(MOON_SPR, mx - ms / 2, my - ms / 2, ms, ms);
+  }
 
+
+  var floorCanvas = null, floorCtx = null, floorImg = null, floorU32 = null;
+
+  // The floor is textured per pixel. It is cast at a fraction of the screen
+  // resolution (PERF.floorX / PERF.floorY) and stretched, which is invisible
+  // under the fog and is the single biggest frame-time saving on weak phones.
   function drawFloor(horizon) {
     var top = Math.max(0, Math.floor(horizon));
     var rows = H - top;
     if (rows <= 2) return;
-    var fw = Math.max(1, Math.round(W)), fh = Math.max(1, Math.round(rows / 2));
+    var dxi = PERF.floorX | 0; if (dxi < 1) dxi = 1;
+    var dyi = PERF.floorY | 0; if (dyi < 1) dyi = 1;
+    var fw = Math.max(1, Math.round(W / dxi));
+    var fh = Math.max(1, Math.round(rows / (2 * dyi)));
     if (!floorCanvas) {
       floorCanvas = document.createElement("canvas");
       floorCtx = floorCanvas.getContext("2d");
@@ -1711,8 +1930,9 @@
     if (floorCanvas.width !== fw || floorCanvas.height !== fh) {
       floorCanvas.width = fw; floorCanvas.height = fh;
       floorImg = floorCtx.createImageData(fw, fh);
+      floorU32 = new Uint32Array(floorImg.data.buffer);
     }
-    var data = floorImg.data;
+    var out = floorU32;
     var p = G.player;
     var dirX = Math.cos(p.ang), dirY = Math.sin(p.ang);
     var planeX = -dirY * 0.72, planeY = dirX * 0.72;
@@ -1722,18 +1942,20 @@
     var fogR = 58, fogG = 78, fogB = 92;
     var px = p.x, py = p.y;
     var idx = 0;
+    var gpx = GRASS_PX;
     for (var ry = 0; ry < fh; ry++) {
-      var sy = top + ry * 2 + 1;
+      var sy = top + ry * 2 * dyi + 1;
       var dy = sy - horizon;
       if (dy < 1.2) dy = 1.2;
       var d = (eye * H) / dy;
       if (d > 46) d = 46;
       var fog = d / 30; if (fog > 0.92) fog = 0.92;
       var inv = 1 - fog;
+      var fr = fogR * fog, fg = fogG * fog, fb = fogB * fog;
       var wx0 = px + d * (dirX - planeX);
       var wy0 = py + d * (dirY - planeY);
-      var dxu = d * planeX * 2 / W;
-      var dyu = d * planeY * 2 / W;
+      var dxu = d * planeX * 2 / W * dxi;
+      var dyu = d * planeY * 2 / W * dxi;
       var scaleT = GRASS_SIZE / tile;
       for (var rx = 0; rx < fw; rx++) {
         var wxp = wx0 + dxu * rx;
@@ -1741,16 +1963,26 @@
         var u = ((wxp * scaleT) | 0) & GMAX;
         var v = ((wyp * scaleT) | 0) & GMAX;
         var si = ((v << 7) + u) << 2;
-        data[idx] = GRASS_PX[si] * inv + fogR * fog;
-        data[idx + 1] = GRASS_PX[si + 1] * inv + fogG * fog;
-        data[idx + 2] = GRASS_PX[si + 2] * inv + fogB * fog;
-        data[idx + 3] = 255;
-        idx += 4;
+        var rr = (gpx[si] * inv + fr) | 0;
+        var gg = (gpx[si + 1] * inv + fg) | 0;
+        var bb = (gpx[si + 2] * inv + fb) | 0;
+        out[idx++] = 4278190080 | (bb << 16) | (gg << 8) | rr;
       }
     }
     floorCtx.putImageData(floorImg, 0, 0);
     vctx.imageSmoothingEnabled = true;
     vctx.drawImage(floorCanvas, 0, top, W, rows);
+  }
+
+
+  // sprite list reused every frame: no allocation, so no GC hitch
+  var spritePool = [], spriteOrder = [], spriteCount = 0;
+  function pushSprite(x, y, spr, scale, kind, ref, dead) {
+    var o = spritePool[spriteCount];
+    if (!o) { o = {}; spritePool[spriteCount] = o; }
+    o.x = x; o.y = y; o.spr = spr; o.scale = scale; o.kind = kind; o.ref = ref; o.dead = dead; o.d = 0;
+    spriteOrder[spriteCount] = o;
+    spriteCount++;
   }
 
   function render() {
@@ -1767,8 +1999,10 @@
     drawSky(horizon);
     drawFloor(horizon);
 
-    for (var x = 0; x < W; x++) {
-      var camX = (2 * x) / W - 1;
+    var step = PERF.colStep | 0;
+    if (step < 1) step = 1;
+    for (var x = 0; x < W; x += step) {
+      var camX = (2 * (x + step * 0.5)) / W - 1;
       var rayX = dirX + planeX * camX, rayY = dirY + planeY * camX;
       var mapX = p.x | 0, mapY = p.y | 0;
       var dX = Math.abs(1 / (rayX || 1e-6)), dY = Math.abs(1 / (rayY || 1e-6));
@@ -1786,6 +2020,9 @@
       var perp = side === 0 ? (sideX - dX) : (sideY - dY);
       if (perp < 0.05) perp = 0.05;
       zbuf[x] = perp;
+      if (step > 1) {
+        for (var sx = 1; sx < step && x + sx < W; sx++) zbuf[x + sx] = perp;
+      }
       var lineH = (H / perp);
       var startY = horizon - lineH / 2;
       var wallX = side === 0 ? p.y + perp * rayY : p.x + perp * rayX;
@@ -1795,39 +2032,37 @@
       var tex = TEX[tileId] || TEX[2];
       var light = clamp(1.25 - perp / 15, 0.16, 1) * (side === 1 ? 0.72 : 1);
       vctx.fillStyle = "#05080c";
-      vctx.fillRect(x, startY, 1, lineH);
+      vctx.fillRect(x, startY, step, lineH);
       vctx.globalAlpha = light;
-      vctx.drawImage(tex, texX, 0, 1, 64, x, startY, 1, lineH);
+      vctx.drawImage(tex, texX, 0, 1, 64, x, startY, step, lineH);
       vctx.globalAlpha = 1;
     }
 
     drawDecals();
 
     // sprites: zombies, crates, loot
-    var list = [];
+    spriteCount = 0;
     var i, j;
     for (i = 0; i < G.zombies.length; i++) {
       var z = G.zombies[i];
-      list.push({
-        x: z.x, y: z.y,
-        spr: z.atk > 0 ? ZATK[z.kind] : ZSPR[z.kind][Math.floor(z.anim) % 4],
-        scale: z.kind === "brute" ? 0.95 : 0.82,
-        kind: "z", ref: z, dead: z.dead
-      });
+      var zspr = z.atk > 0 ? ZATK[z.kind] : ZSPR[z.kind][Math.floor(z.anim) % 4];
+      pushSprite(z.x, z.y, zspr || ZSPR.walker[0], z.scale || 0.82, "z", z, z.dead);
     }
     for (i = 0; i < G.crates.length; i++) {
       var cr = G.crates[i];
-      list.push({ x: cr.x, y: cr.y, spr: CRATE_SPR[cr.open ? "open" : "closed"], scale: 0.5, kind: "c", ref: cr, dead: 0 });
+      pushSprite(cr.x, cr.y, CRATE_SPR[cr.open ? "open" : "closed"], 0.5, "c", cr, 0);
     }
     for (j = 0; j < G.loot.length; j++) {
       var l = G.loot[j];
-      list.push({ x: l.x, y: l.y, spr: LSPR[l.type], scale: 0.34, kind: "l", ref: l, dead: 0 });
+      pushSprite(l.x, l.y, LSPR[l.type], 0.34, "l", l, 0);
     }
-    for (i = 0; i < list.length; i++) {
-      var dx = list[i].x - p.x, dy = list[i].y - p.y;
-      list[i].d = dx * dx + dy * dy;
+    spriteOrder.length = spriteCount;
+    for (i = 0; i < spriteCount; i++) {
+      var oi = spriteOrder[i];
+      var odx = oi.x - p.x, ody = oi.y - p.y;
+      oi.d = odx * odx + ody * ody;
     }
-    list.sort(function (a, b) { return b.d - a.d; });
+    spriteOrder.sort(function (a, b) { return b.d - a.d; });
 
     // blood pools under dead zombies
     for (i = 0; i < G.zombies.length; i++) {
@@ -1845,11 +2080,11 @@
     }
 
     var invDet = 1 / (planeX * dirY - dirX * planeY);
-    for (var s = 0; s < list.length; s++) {
-      var it = list[s];
-      var sx = it.x - p.x, sy = it.y - p.y;
-      var tX = invDet * (dirY * sx - dirX * sy);
-      var tY = invDet * (-planeY * sx + planeX * sy);
+    for (var s = 0; s < spriteCount; s++) {
+      var it = spriteOrder[s];
+      var sx2 = it.x - p.x, sy2 = it.y - p.y;
+      var tX = invDet * (dirY * sx2 - dirX * sy2);
+      var tY = invDet * (-planeY * sx2 + planeX * sy2);
       if (tY < 0.25) continue;
       var screenX = Math.round((W / 2) * (1 + tX / tY));
       var squash = it.dead ? Math.min(1, it.dead / 0.9) : 0;
@@ -1858,20 +2093,9 @@
       var bottom = horizon + (H / tY) / 2;
       var top = bottom - spriteH;
       var x0 = Math.round(screenX - spriteW / 2);
+      if (x0 > W || x0 + spriteW < 0) continue;
       var strip = Math.max(2, Math.round(spriteW / 34));
       var alpha = it.kind === "z" ? clamp(1.3 - tY / 18, 0.22, 1) * (1 - 0.75 * squash) : clamp(1.35 - tY / 20, 0.3, 1);
-      if (it.kind === "c" && !it.ref.open) {
-        var pulse = 0.55 + 0.35 * Math.sin(G.elapsed * 4 + it.x);
-        var gp = projectWorld(it.x, it.y, 0.02);
-        if (gp) {
-          vctx.globalAlpha = 0.35 * pulse;
-          vctx.fillStyle = "#ffd479";
-          vctx.beginPath();
-          vctx.ellipse(gp.x, gp.y, gp.s * 0.42, gp.s * 0.42 * 0.5, 0, 0, Math.PI * 2);
-          vctx.fill();
-          vctx.globalAlpha = 1;
-        }
-      }
       vctx.globalAlpha = alpha;
       for (var col = x0; col < x0 + spriteW; col += strip) {
         if (col < 0 || col >= W) continue;
@@ -1907,59 +2131,198 @@
     drawLowHp();
 
     if (G.damage > 0.02) {
-      var dg = vctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.18, W / 2, H / 2, Math.max(W, H) * 0.62);
-      dg.addColorStop(0, "rgba(190,20,20,0)");
-      dg.addColorStop(1, "rgba(190,20,20," + (0.7 * G.damage) + ")");
-      vctx.fillStyle = dg;
-      vctx.fillRect(0, 0, W, H);
+      if (!REDVIG) REDVIG = radialSprite(256, REDVIG_STOPS);
+      vctx.globalAlpha = clamp(0.7 * G.damage, 0, 1);
+      vctx.drawImage(REDVIG, 0, 0, W, H);
+      vctx.globalAlpha = 1;
     }
   }
 
-  function drawMinimap() {
-    var scale = mini.width / MAP_W;
-    mctx.clearRect(0, 0, mini.width, mini.height);
-    mctx.fillStyle = "rgba(4,8,12,.5)";
-    mctx.fillRect(0, 0, mini.width, mini.height);
-    for (var y = 0; y < MAP_H; y++) {
-      for (var x = 0; x < MAP_W; x++) {
-        if (map[y * MAP_W + x]) {
-          mctx.fillStyle = "rgba(120,150,180,.55)";
-          mctx.fillRect(x * scale, y * scale, scale + 0.4, scale + 0.4);
-        }
-      }
+
+  var MINI_VIEW = 48;
+  var miniStamp = 0;
+
+  function buildMiniStatic() {
+    miniStatic = document.createElement("canvas");
+    miniStatic.width = MAP_W; miniStatic.height = MAP_H;
+    var g = miniStatic.getContext("2d");
+    var img = g.createImageData(MAP_W, MAP_H);
+    var d = img.data, i, o, t;
+    for (i = 0; i < MAP_W * MAP_H; i++) {
+      t = map[i]; o = i * 4;
+      if (!t) { d[o] = 12; d[o + 1] = 18; d[o + 2] = 26; d[o + 3] = 0; }
+      else if (t === 1) { d[o] = 126; d[o + 1] = 82; d[o + 2] = 64; d[o + 3] = 240; }
+      else if (t === 3) { d[o] = 134; d[o + 1] = 102; d[o + 2] = 58; d[o + 3] = 240; }
+      else if (t === 4) { d[o] = 92; d[o + 1] = 104; d[o + 2] = 120; d[o + 3] = 240; }
+      else { d[o] = 108; d[o + 1] = 122; d[o + 2] = 140; d[o + 3] = 240; }
     }
-    G.crates.forEach(function (c) {
-      mctx.fillStyle = c.open ? "rgba(150,120,60,.6)" : "#d8b03a";
-      mctx.fillRect(c.x * scale - 1.2, c.y * scale - 1.2, 2.8, 2.8);
-    });
-    G.loot.forEach(function (l) {
-      mctx.fillStyle = "#ffe08a";
-      mctx.fillRect(l.x * scale - 1, l.y * scale - 1, 2.4, 2.4);
-    });
-    G.zombies.forEach(function (z) {
-      if (z.dead) return;
-      mctx.fillStyle = "#ff5a4a";
-      mctx.beginPath();
-      mctx.arc(z.x * scale, z.y * scale, 1.7, 0, Math.PI * 2);
-      mctx.fill();
-    });
+    g.putImageData(img, 0, 0);
+  }
+
+  function drawMinimap(force) {
+    if (!mini) return;
+    if (!miniStatic) buildMiniStatic();
+    var now = performance.now();
+    if (!force && now - miniStamp < 1000 / PERF.mapHz) return;
+    miniStamp = now;
+    var w = mini.width, h = mini.height;
     var p = G.player;
+    var view = MINI_VIEW;
+    var ox = clamp(p.x - view / 2, 0, Math.max(0, MAP_W - view));
+    var oy = clamp(p.y - view / 2, 0, Math.max(0, MAP_H - view));
+    var k = w / view;
+    mctx.clearRect(0, 0, w, h);
+    mctx.fillStyle = "rgba(4,8,12,.6)";
+    mctx.fillRect(0, 0, w, h);
+    mctx.drawImage(miniStatic, ox, oy, view, view, 0, 0, w, h);
+    var i, lx, ly;
+    mctx.fillStyle = "#ffe08a";
+    for (i = 0; i < G.loot.length; i++) {
+      lx = (G.loot[i].x - ox) * k; ly = (G.loot[i].y - oy) * k;
+      if (lx < 0 || ly < 0 || lx > w || ly > h) continue;
+      mctx.fillRect(lx - 1, ly - 1, 2.4, 2.4);
+    }
+    mctx.fillStyle = "#ff5a4a";
+    for (i = 0; i < G.zombies.length; i++) {
+      var z = G.zombies[i];
+      if (z.dead) continue;
+      lx = (z.x - ox) * k; ly = (z.y - oy) * k;
+      if (lx < 0 || ly < 0 || lx > w || ly > h) continue;
+      mctx.beginPath();
+      mctx.arc(lx, ly, z.kind === "boss" ? 3.2 : 1.8, 0, Math.PI * 2);
+      mctx.fill();
+    }
+    var pxm = (p.x - ox) * k, pym = (p.y - oy) * k;
+    mctx.fillStyle = "rgba(142,240,196,.16)";
+    mctx.beginPath();
+    mctx.moveTo(pxm, pym);
+    mctx.arc(pxm, pym, k * 10, p.ang - 0.55, p.ang + 0.55);
+    mctx.closePath();
+    mctx.fill();
     mctx.fillStyle = "#8ef0c4";
     mctx.beginPath();
-    mctx.arc(p.x * scale, p.y * scale, 2.2, 0, Math.PI * 2);
+    mctx.arc(pxm, pym, 2.4, 0, Math.PI * 2);
     mctx.fill();
     mctx.strokeStyle = "#8ef0c4";
     mctx.lineWidth = 1.4;
     mctx.beginPath();
-    mctx.moveTo(p.x * scale, p.y * scale);
-    mctx.lineTo((p.x + Math.cos(p.ang) * 3) * scale, (p.y + Math.sin(p.ang) * 3) * scale);
+    mctx.moveTo(pxm, pym);
+    mctx.lineTo(pxm + Math.cos(p.ang) * k * 3, pym + Math.sin(p.ang) * k * 3);
     mctx.stroke();
   }
+
+  function aliveCount() {
+    var n = 0;
+    for (var i = 0; i < G.zombies.length; i++) if (!G.zombies[i].dead) n++;
+    return n;
+  }
+
+  function zoneAt(x, y) {
+    var best = null, bd = 1e9;
+    for (var i = 0; i < zones.length; i++) {
+      var d = Math.hypot(zones[i].x - x, zones[i].y - y);
+      if (d < bd) { bd = d; best = zones[i]; }
+    }
+    return bd < 16 ? best : null;
+  }
+
+  function drawBigMap() {
+    if (!bigMap || !mapView) return;
+    if (!miniStatic) buildMiniStatic();
+    var vw = window.innerWidth, vh = window.innerHeight;
+    var side;
+    if (vh <= 520) {
+      // played in landscape: keep the map as tall as the screen allows
+      side = Math.round(clamp(vh - 74, 170, 460));
+    } else {
+      side = Math.round(clamp(Math.min(vw - 70, vh - 260), 200, 560));
+    }
+    bigMap.width = side; bigMap.height = side;
+    bigMap.style.width = side + "px";
+    bigMap.style.height = side + "px";
+    var g = bigMap.getContext("2d");
+    g.clearRect(0, 0, side, side);
+    g.fillStyle = "#070c12";
+    g.fillRect(0, 0, side, side);
+    g.imageSmoothingEnabled = false;
+    g.drawImage(miniStatic, 0, 0, MAP_W, MAP_H, 0, 0, side, side);
+    var k = side / MAP_W;
+    var i;
+    // district names, spaced out so they never pile on top of each other
+    var fs = Math.max(9, Math.round(side / 26));
+    g.font = "600 " + fs + "px GT America, system-ui, sans-serif";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    var placed = [];
+    for (i = 0; i < zones.length; i++) {
+      var zx = zones[i].x * k, zy = zones[i].y * k;
+      if (zx < fs * 3 || zy < fs * 2.2 || zx > side - fs * 3 || zy > side - fs * 2.2) continue;
+      var clash = false;
+      for (var q = 0; q < placed.length; q++) {
+        if (Math.abs(placed[q][0] - zx) < fs * 5.6 && Math.abs(placed[q][1] - zy) < fs * 2.2) { clash = true; break; }
+      }
+      if (clash) continue;
+      placed.push([zx, zy]);
+      var tw = g.measureText(zones[i].name).width;
+      g.fillStyle = "rgba(4,8,13,.72)";
+      g.fillRect(zx - tw / 2 - 3, zy - fs * 0.72, tw + 6, fs * 1.44);
+      g.fillStyle = "rgba(226,240,255,.72)";
+      g.fillText(zones[i].name, zx, zy);
+    }
+    g.fillStyle = "#ffe08a";
+    for (i = 0; i < G.loot.length; i++) {
+      g.fillRect(G.loot[i].x * k - 1.5, G.loot[i].y * k - 1.5, 3, 3);
+    }
+    for (i = 0; i < G.zombies.length; i++) {
+      var z = G.zombies[i];
+      if (z.dead) continue;
+      g.fillStyle = z.kind === "boss" ? "#ffd0a0" : "#ff5a4a";
+      g.beginPath();
+      g.arc(z.x * k, z.y * k, z.kind === "boss" ? 5 : (z.kind === "brute" || z.kind === "armored" ? 3 : 2.2), 0, Math.PI * 2);
+      g.fill();
+    }
+    var p = G.player;
+    var pxm = p.x * k, pym = p.y * k;
+    g.fillStyle = "rgba(142,240,196,.22)";
+    g.beginPath();
+    g.moveTo(pxm, pym);
+    g.arc(pxm, pym, side * 0.09, p.ang - 0.5, p.ang + 0.5);
+    g.closePath();
+    g.fill();
+    g.fillStyle = "#8ef0c4";
+    g.beginPath();
+    g.arc(pxm, pym, 4, 0, Math.PI * 2);
+    g.fill();
+    g.strokeStyle = "#8ef0c4";
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(pxm, pym);
+    g.lineTo(pxm + Math.cos(p.ang) * 15, pym + Math.sin(p.ang) * 15);
+    g.stroke();
+    var zn = zoneAt(p.x, p.y);
+    if (mapZone) mapZone.textContent = "انت في: " + (zn ? zn.name : "الشارع");
+    if (mapWave) mapWave.textContent = "الموجة " + ar(Math.max(1, G.wave)) + " · فاضل " + ar(aliveCount());
+  }
+
+  function openMap() {
+    if (!G.running || G.over || !mapView) return;
+    G.paused = true;
+    mapView.hidden = false;
+    drawBigMap();
+  }
+
+  function closeMap() {
+    if (!mapView) return;
+    mapView.hidden = true;
+    G.paused = false;
+    last = 0;
+  }
+
 
   // ---------- loop ----------
   var last = 0;
   function step(dt) {
-    if (!G.running || G.over) return;
+    if (!G.running || G.over || G.paused) return;
     G.elapsed += dt;
     if (G.reloading > 0) {
       G.reloading -= dt;
@@ -2004,7 +2367,7 @@
     }
     if (firing || aimedAt) shoot();
     G.flowTimer -= dt;
-    if (G.flowTimer <= 0) { G.flowTimer = 0.4; computeFlow(G.player.x, G.player.y); }
+    if (G.flowTimer <= 0) { G.flowTimer = 0.5; computeFlow(G.player.x, G.player.y); }
     updateZombies(dt);
     autoPickup();
     G.shake = Math.max(0, G.shake - dt * 3.2);
@@ -2013,6 +2376,23 @@
     G.recoil = Math.max(0, G.recoil - dt * 6);
     if (G.reloadT > 0) G.reloadT = Math.max(0, G.reloadT - dt);
     updateParticles(dt);
+    // mid-wave surges keep the street from ever going quiet
+    G.hordeT -= dt;
+    if (G.hordeT <= 0) {
+      G.hordeT = 13 + Math.random() * 9;
+      if (G.alive > 0 && G.alive < PERF.maxZombies * 0.8) spawnHorde();
+    }
+    // name of the district he is standing in, for the map header
+    G.zoneT -= dt;
+    if (G.zoneT <= 0) {
+      G.zoneT = 0.7;
+      var zn = zoneAt(G.player.x, G.player.y);
+      var nm = zn ? zn.name : "";
+      if (nm !== G.zone) {
+        G.zone = nm;
+        if (nm) msg("دخلت: " + nm, 1400);
+      }
+    }
     var nearNow = nearestCrate();
     if (nearNow !== G.nearCrate) {
       G.nearCrate = nearNow;
@@ -2022,7 +2402,7 @@
       }
       if (nearNow) msg("فيه صندوق قريب — اضغط «افتح الصندوق»", 1600);
     }
-    if (!G.over && G.zombies.filter(function (z) { return !z.dead; }).length === 0) {
+    if (!G.over && G.alive === 0) {
       if (!G.waveClearShown) {
         G.waveClearShown = true;
         if (G.wave > 0) { msg("الموجة خلصت", 1600); SFX.pickup(); }
@@ -2033,17 +2413,88 @@
     hud();
   }
 
-  var frameMs = 16;
+
+  function setQuality(level, bias) {
+    level = clamp(level | 0, 0, 2);
+    var q = QUALITY[level];
+    PERF.level = level;
+    PERF.maxZombies = q.maxZombies;
+    PERF.colStep = q.colStep;
+    PERF.floorX = q.floorX;
+    PERF.floorY = q.floorY;
+    PERF.particleCap = q.particleCap;
+    PERF.smokeCap = q.smokeCap;
+    PERF.mapHz = q.mapHz;
+    var sc = q.scale * (bias || 1);
+    if (Math.abs(sc - PERF.scale) > 0.02) {
+      PERF.scale = sc;
+      resize();
+    }
+    perf.log = perf.log || [];
+    perf.log.push(level + "@" + sc.toFixed(2) + ":" + Math.round(perf.cost) + "/" + Math.round(perf.ema));
+    if (perf.log.length > 8) perf.log.shift();
+  }
+
+  // Walk the quality level up or down from measured frame times. Downgrades
+  // are quick (a stutter is felt at once); upgrades wait for steady headroom
+  // so the game does not flicker between levels.
+  function tunePerf(raw, cost) {
+    // The first frames build the map, the textures and the sprites. Ignore
+    // them, otherwise a fast phone would be downgraded for its own start-up.
+    perf.t = (perf.t || 0) + raw;
+    if (perf.t < 900) return;   // the frames that build the map and sprites are not a stutter
+    if (raw > 0.4 && raw < 400) {
+      perf.ema = perf.ema * 0.9 + raw * 0.1;
+      if (perf.samples < 90) {
+        perf.samples++;
+        if (raw < perf.minDelta) perf.minDelta = raw;
+        if (perf.samples === 90) perf.refresh = Math.max(6.9, perf.minDelta);
+      }
+      perf.fps = 1000 / Math.max(0.5, perf.ema);
+    }
+    if (cost >= 0 && cost < 200) perf.cost = perf.cost ? (perf.cost * 0.88 + cost * 0.12) : cost;
+    perf.cooldown -= raw;
+    if (perf.cooldown > 0) return;
+    // What the frame really costs us, against the time the display gives us.
+    var budget = clamp(perf.refresh, 6.9, 16.7);
+    // Both measures matter: our own draw cost, and the real gap between
+    // frames (which also carries the browser's paint and composite time).
+    var slow = perf.cost > budget * 0.8 || perf.ema > budget * 1.22;
+    var fast = perf.cost < budget * 0.32 && perf.ema <= budget * 1.15;
+    if (slow) {
+      // A device that is far behind gets two steps at once; otherwise it
+      // would spend seconds crawling down while the player feels the stutter.
+      var deep = perf.cost > budget * 1.8 || perf.ema > budget * 2.1;
+      if (PERF.level > 0) {
+        setQuality(PERF.level - (deep && PERF.level > 1 ? 2 : 1), 1);
+        perf.bias = 1;
+      } else if (perf.bias > 0.52) {
+        perf.bias = Math.max(0.52, perf.bias - (deep ? 0.32 : 0.16));
+        setQuality(0, perf.bias);
+      }
+      perf.cooldown = 700;
+    } else if (fast) {
+      if (perf.bias < 0.99) { perf.bias = Math.min(1, perf.bias + 0.16); setQuality(PERF.level, perf.bias); }
+      else if (PERF.level < 2) { setQuality(PERF.level + 1, 1); }
+      perf.cooldown = 1800;
+    }
+  }
+
   function loop(ts) {
-    var dt = last ? Math.min(0.05, (ts - last) / 1000) : 0.016;
+    var raw = last ? (ts - last) : 16.7;
+    if (raw < 0) raw = 0;
+    var dt = last ? Math.min(0.05, raw / 1000) : 0.016;
     last = ts;
-    step(dt);
-    if (G.running) {
+    var t1 = performance.now();
+    if (!G.paused) step(dt);
+    if (G.running && !G.paused) {
       render();
       drawMinimap();
     }
+    tunePerf(raw, performance.now() - t1);
     requestAnimationFrame(loop);
   }
+
 
   // ---------- input ----------
   var keys = {}, firing = false, stick = { active: false, x: 0, y: 0 }, look = { active: false, dx: 0, dy: 0 };
@@ -2054,6 +2505,7 @@
     if (k === "r") reload();
     if (k === "e") pickup();
     if (k === "1" || k === "2" || k === "3") switchWeapon(G.player.owned[+k - 1]);
+    if (k === "m") { if (G.paused) closeMap(); else openMap(); }
   });
   window.addEventListener("keyup", function (e) {
     var k = e.key.toLowerCase();
@@ -2091,7 +2543,7 @@
   var aimId = null, press = null;
 
   function inControl(t) {
-    return !!(t && t.closest && t.closest("#stick, .zg-btns, .zg-slots, .zg-menu, .zg-rotate, .zg-back, .zg-snd, a"));
+    return !!(t && t.closest && t.closest("#stick, .zg-btns, .zg-slots, .zg-menu, .zg-rotate, .zg-back, .zg-snd, .zg-mapbtn, .zg-mapview, #minimap, a"));
   }
 
   function startAim(id, x, y) {
@@ -2232,7 +2684,17 @@
     paintSnd();
   }
 
-  window.addEventListener("resize", resize);
+  var mapBtn = document.getElementById("mapBtn");
+  if (mapBtn) mapBtn.addEventListener("click", function (ev) { ev.preventDefault(); ev.stopPropagation(); openMap(); });
+  if (mini) mini.addEventListener("click", function (ev) { ev.preventDefault(); ev.stopPropagation(); openMap(); });
+  var mapClose = document.getElementById("mapClose");
+  if (mapClose) mapClose.addEventListener("click", function (ev) { ev.preventDefault(); ev.stopPropagation(); closeMap(); });
+  if (mapView) mapView.addEventListener("click", function (ev) { if (ev.target === mapView) closeMap(); });
+
+  window.addEventListener("resize", function () {
+    resize();
+    if (G.paused && mapView && !mapView.hidden) drawBigMap();
+  });
   resize();
   requestAnimationFrame(loop);
   hud();
@@ -2329,6 +2791,9 @@
 
   window.__zg = {
     build: BUILD,
+    PERF: PERF, perf: perf, QUALITY: QUALITY, setQuality: setQuality, tunePerf: tunePerf,
+    zones: function () { return zones; }, aliveCount: aliveCount, openMap: openMap, closeMap: closeMap,
+    drawBigMap: drawBigMap, drawMinimap: drawMinimap, startWave: startWave, spawnHorde: spawnHorde,
     G: G, start: startGame, step: step, shoot: shoot, spawnZombie: spawnZombie, map: map, solid: solid,
     SFX: SFX, FX: FX, drawGun: drawGun, projectWorld: projectWorld, castHit: castHit,
     pickup: pickup, reload: reload, render: render, crates: function () { return G.crates; },
@@ -2396,6 +2861,85 @@
       render();
       document.title = "PITCHTEST " + G.player.pitch;
     }, 300);
+  }
+
+  if (location.hash === "#fps") {
+    setTimeout(function () {
+      startGame();
+      var frames = 0, t0 = performance.now() + 600, worst = 0, prev = performance.now();
+      (function tick() {
+        var now = performance.now();
+        if (now >= t0) {
+          var d = now - prev;
+          if (d > worst) worst = d;
+          frames++;
+        }
+        prev = now;
+        if (now - t0 < 2600) requestAnimationFrame(tick);
+        else {
+          var fps = frames / 2.6;
+          document.title = "FPSTEST fps:" + fps.toFixed(1) + " worst:" + worst.toFixed(1) +
+            " cost:" + perf.cost.toFixed(2) + " level:" + PERF.level + " scale:" + PERF.scale.toFixed(2) +
+            " buf:" + W + "x" + H + " zombies:" + G.alive + " ema:" + perf.ema.toFixed(2) + " crates:" + G.crates.length +
+            " log:" + (perf.log || []).join(",");
+          console.log("[fps]", document.title);
+        }
+      })();
+    }, 400);
+  }
+
+  if (location.hash === "#maptest") {
+    setTimeout(function () {
+      startGame();
+      startWave(3);
+      var z0 = aliveCount();
+      openMap();
+      var shown = mapView && !mapView.hidden;
+      var px = 0;
+      try {
+        var g = bigMap.getContext("2d");
+        var data = g.getImageData(0, 0, bigMap.width, bigMap.height).data;
+        for (var i = 3; i < data.length; i += 4 * 97) if (data[i] > 0) px++;
+      } catch (e) {}
+      var zoneTxt = mapZone ? mapZone.textContent : "";
+      var waveTxt = mapWave ? mapWave.textContent : "";
+      var paused = G.paused === true;
+      closeMap();
+      var resumed = G.paused === false && mapView.hidden;
+      document.title = "MAPTEST " + (shown && px > 50 && paused && resumed ? "OK" : "FAIL") +
+        " shown:" + shown + " px:" + px + " paused:" + paused + " resumed:" + resumed +
+        " zones:" + zones.length + " z:" + z0 + " zone:" + zoneTxt + " wave:" + waveTxt;
+      console.log("[maptest]", document.title);
+    }, 500);
+  }
+
+  if (location.hash === "#wavetest") {
+    setTimeout(function () {
+      startGame();
+      var out = [];
+      for (var n = 1; n <= 8; n++) {
+        G.zombies.length = 0;
+        startWave(n);
+        var kinds = {};
+        for (var i = 0; i < G.zombies.length; i++) kinds[G.zombies[i].kind] = (kinds[G.zombies[i].kind] || 0) + 1;
+        out.push(n + ":" + G.zombies.length + JSON.stringify(kinds));
+      }
+      G.zombies.length = 0;
+      startWave(2);
+      spawnHorde();
+      var horde = G.zombies.length;
+      document.title = "WAVETEST horde:" + horde + " " + out.join(" | ");
+      console.log("[wavetest]", document.title);
+    }, 500);
+  }
+
+  if (location.hash === "#mapopen") {
+    setTimeout(function () {
+      startGame();
+      startWave(6);
+      G.player.ang = 0.7;
+      openMap();
+    }, 400);
   }
 
   if (location.hash === "#autotest") {
