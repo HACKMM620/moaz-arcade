@@ -13,6 +13,7 @@
   function lerp(a, b, t) { return a + (b - a) * t; }
   function lerp3(a, b, t) { return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]; }
   function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
+  function sm(x) { x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
   function rgb(hex) {
     var h = hex.replace("#", "");
     return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
@@ -166,7 +167,7 @@
   var CARD_DROP_MS = 340;
   /* مدة حركة كل نوع غمزة: العين عادية، الرجل أسرع شوية، والإيد خبطة
      سريعة من تحت الطربيزة لتحتها. */
-  var EVENT_MS = { wink: 2000, kick: 1500, tap: 700 };
+  var EVENT_MS = { wink: 2000, kick: 1500, tap: 560 };
   function eventMs(kind) { return EVENT_MS[kind] || 2000; }
 
   var SKINS = ["#e9b78d", "#cf9264", "#b07447", "#f1cba6", "#95603a", "#dfa878", "#c18458", "#f3d5b6", "#a56b3d", "#e3ae82"];
@@ -220,7 +221,7 @@
       ]
     });
     /* سماكة الكارت */
-    var edge = anyFace ? "rgb(209,197,172)" : "rgb(28,41,66)";
+    var edge = anyFace ? "rgb(209,197,172)" : "rgb(196,183,155)";
     for (i = 0; i < 4; i++) {
       j = (i + 1) % 4;
       out.push({ kind: "poly", layer: 2.5, bias: -0.004, c: edge, p: [g.outer[i], g.outer[j], g.inner[j], g.inner[i]] });
@@ -261,9 +262,10 @@
       g.addColorStop(0.45, "#f6eeda");
       g.addColorStop(1, "#e2d5b8");
     } else {
-      g.addColorStop(0, "#2c4165");
-      g.addColorStop(0.5, "#1d2c46");
-      g.addColorStop(1, "#111a2b");
+      /* ضهر الورقة دومينو: نفس عضم الوش، مش كحلي بدهب */
+      g.addColorStop(0, "#f3ebd7");
+      g.addColorStop(0.5, "#e6dbc0");
+      g.addColorStop(1, "#d3c4a2");
     }
     ctx.fillStyle = g;
     ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
@@ -293,19 +295,23 @@
       ctx.lineWidth = max(1, small * 0.02);
       ctx.stroke();
     } else {
-      quadPath(ctx, bilerp(q, 0.1, 0.06), bilerp(q, 0.9, 0.06), bilerp(q, 0.9, 0.94), bilerp(q, 0.1, 0.94));
-      ctx.strokeStyle = "rgba(199,164,90,.55)";
+      /* الضهر شكله ضهر دومينو حقيقي: عضم فاتح، إطار غامق رفيع،
+         والخط اللي بيقسم الدومينو نصين في النص — من غير أي نقط. */
+      /* الحرف الغامق بتاع الضهر */
+      quadPath(ctx, bilerp(q, 0.055, 0.03), bilerp(q, 0.945, 0.03), bilerp(q, 0.945, 0.97), bilerp(q, 0.055, 0.97));
+      ctx.strokeStyle = "rgba(96,80,56,.5)";
       ctx.lineWidth = max(1, small * 0.022);
       ctx.stroke();
-      var ct = bilerp(q, 0.5, 0.5);
-      quadPath(ctx, bilerp(q, 0.5, 0.88), bilerp(q, 0.84, 0.5), bilerp(q, 0.5, 0.12), bilerp(q, 0.16, 0.5));
-      ctx.fillStyle = "rgba(199,164,90,.18)";
+      /* الخط اللي بيقسم الدومينو نصين، بحفرة خفيفة تحته */
+      quadPath(ctx, bilerp(q, 0.09, 0.487), bilerp(q, 0.91, 0.487), bilerp(q, 0.91, 0.513), bilerp(q, 0.09, 0.513));
+      ctx.fillStyle = "rgba(72,60,42,.62)";
       ctx.fill();
-      ctx.strokeStyle = "rgba(199,164,90,.5)";
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(ct[0], ct[1], max(0.8, small * 0.055), 0, PI * 2);
-      ctx.fillStyle = "rgba(222,192,122,.85)";
+      quadPath(ctx, bilerp(q, 0.09, 0.513), bilerp(q, 0.91, 0.513), bilerp(q, 0.91, 0.528), bilerp(q, 0.09, 0.528));
+      ctx.fillStyle = "rgba(255,255,255,.42)";
+      ctx.fill();
+      /* لمعة العضم */
+      quadPath(ctx, bilerp(q, 0.02, 0.012), bilerp(q, 0.98, 0.012), bilerp(q, 0.98, 0.11), bilerp(q, 0.02, 0.11));
+      ctx.fillStyle = "rgba(255,255,255,.26)";
       ctx.fill();
     }
     ctx.restore();
@@ -561,34 +567,37 @@
       el = [el[0] + ax.r[0] * 0.28 * s, el[1] + ax.r[1] * 0.28 * s, el[2]];
       var hd = this.seatPos(k, 0.78, TABLE_TOP + 0.022);
       hd = [hd[0] + ax.r[0] * 0.19 * s, hd[1] + ax.r[1] * 0.19 * s, hd[2]];
-      var layer = 1;
       var tapping = an && an.kind === "tap" && s === sideTo;
+      /* الغماز اللي بيخبط بالرجل: إيديه قافلة مكانهم بالظبط ومش بتتحرك
+         ولا سنتيمتر — عشان محدش يعرفه من إيده. */
       if (tapping) {
-        /* الخبطة بالإيد من تحت الطربيزة لتحتها: الإيد بتنزل من حرف
-           الطربيزة وتتحرك تحت السطح ناحية اللي قاعد جنبه، وما بتطلعش
-           فوق السطح خالص. */
-        var dip = clamp(ease, 0, 1);
-        var slide = clamp((ease - 0.40) / 0.60, 0, 1);
-        var underMe = this.seatPos(k, 0.64, 0.60);
-        var underTo = this.seatPos(an.to, 0.44, 0.575);
-        var deep = lerp3(
-          [underMe[0] + ax.r[0] * 0.10 * s, underMe[1] + ax.r[1] * 0.10 * s, underMe[2]],
-          [underTo[0] + ax.r[0] * 0.05 * s, underTo[1] + ax.r[1] * 0.05 * s, underTo[2]],
-          slide
-        );
-        /* الكوع بيفضل جنب الجسم بره الطربيزة، والساعد هو اللي بيدخل
-           تحت السطح — فالدراع مش بتمشي فوق الطربيزة خالص. */
-        var elUnder = this.seatPos(k, SEAT_R - 0.62, 0.64);
-        elUnder = [elUnder[0] + ax.r[0] * 0.22 * s, elUnder[1] + ax.r[1] * 0.22 * s, 0.64];
-        hd = lerp3(hd, deep, dip);
-        el = lerp3(el, elUnder, dip);
-        layer = 0.5;
+        /* الخبطة بالإيد من فوق الطربيزة: الإيد بترتفع شوية، بتعدي فوق
+           السطح، بتنزل لمسة خفيفة سريعة على إيد اللي قاعد جنبه، وبعدين
+           ترجع مكانها. الجسم والكتف قافلين مكانهم. */
+        var gt = this.seatG[an.to];
+        var tp = this.seatPos(an.to, 0.78, TABLE_TOP + 0.022);
+        if (gt) {
+          var ddx = g.torso[0] - gt.torso[0], ddy = g.torso[1] - gt.torso[1];
+          var sTo = ddx * gt.ax.r[0] + ddy * gt.ax.r[1] >= 0 ? 1 : -1;
+          tp = [tp[0] + gt.ax.r[0] * 0.19 * sTo, tp[1] + gt.ax.r[1] * 0.19 * sTo, TABLE_TOP + 0.076];
+        }
+        /* الإيد بترتفع، بتعدي فوق الطربيزة، بتنزل لمسة على إيد اللي
+           قاعد جنبه، بترتفع تاني وبترجع مكانها. */
+        var hov = [tp[0], tp[1], tp[2] + 0.15];
+        var rest0 = hd;
+        var q1 = sm((t - 0.02) / 0.40), q2 = sm((t - 0.42) / 0.14),
+            q3 = sm((t - 0.56) / 0.10), q4 = sm((t - 0.66) / 0.32);
+        hd = lerp3(lerp3(lerp3(lerp3(rest0, hov, q1), tp, q2), hov, q3), rest0, q4);
+        /* الكوع بيطلع فوق الطربيزة ويتقدّم ناحية اللي جنبه — الدراع
+           بتنثني بدل ما تبقى خط طويل مفرود. */
+        var reach = q1 * (1 - q4);
+        el = lerp3(el, [lerp(sh[0], tp[0], 0.42), lerp(sh[1], tp[1], 0.42), 0.97], reach);
       } else if (rk && s === (sideTo > 0 ? -1 : 1)) {
         hd = [hd[0], hd[1], hd[2] + rk];
       }
-      bone(list, sh, el, 0.105, 0.08, g.shirt, layer);
-      bone(list, el, hd, 0.08, 0.058, g.skin, layer);
-      list.push({ kind: "dot", r: 0.046, c: css(mix(g.skin, [255, 255, 255], 0.06)), layer: tapping ? 0.5 : 1, bias: tapping ? 0 : 0.10, p: hd });
+      bone(list, sh, el, 0.105, 0.08, g.shirt, 1);
+      bone(list, el, hd, 0.08, 0.058, g.skin, 1);
+      list.push({ kind: "dot", r: 0.046, c: css(mix(g.skin, [255, 255, 255], 0.06)), layer: 1, bias: 0.10, p: hd });
     }
 
     /* رجلين تحت الطربيزة */
@@ -1126,9 +1135,14 @@
     if (msg.a === "down") {
       if (g.phase !== "play") return false;
       if (pid === g.winker || g.down[pid] || g.out[pid]) return false;
+      var wasWinked = !!g.winkedAt[pid];
       g.down[pid] = true;
-      g.acc = { by: pid };
-      g.accUntil = now + ACCUSE_MS;
+      /* اللي اتغمزله ونزّل ورقته مابيتسألش «مين اللي غمزلك» — عشان
+         الغماز ميتكشفش. السؤال بس للي ينزّل ورقته من غير ما حد يغمزله. */
+      if (!wasWinked) {
+        g.acc = { by: pid };
+        g.accUntil = now + ACCUSE_MS;
+      }
       log(g, nameOf(g, pid) + " نزّل ورقته.");
       checkEnd(g);
       return true;
@@ -1277,7 +1291,7 @@
           '<button data-wk="kind" data-id="kick" class="' + (WK.pickKind === "kick" ? "is-on" : "") + '">رجل</button>' +
           '<button data-wk="kind" data-id="tap" class="' + (WK.pickKind === "tap" ? "is-on" : "") + '">إيد</button>' +
         "</div>" +
-        '<p class="wk-hint">' + (WK.pickKind === "wink" ? "غمزة العين لأي حد على الطربيزة — وشك بيلف ناحيته." : "الخبطة من تحت الطربيزة، وللي قاعد جنبك بس.") + "</p>" +
+        '<p class="wk-hint">' + (WK.pickKind === "wink" ? "غمزة العين لأي حد على الطربيزة — وشك بيلف ناحيته." : "خبطة الإيد من فوق الطربيزة على إيد اللي قاعد جنبك بس.") + "</p>" +
         '<div class="wk-names">';
       var list = me.targets || [];
       if (WK.pickKind !== "wink") {
@@ -1310,7 +1324,7 @@
       var fresh = (me.winkedSeq || 0) > WK.ackSeq && !me.down && !me.out && !st.winner;
       alertBox.hidden = !fresh;
       if (fresh) {
-        var how = me.winkKind === "kick" ? "خبطة رجل تحت الطربيزة" : me.winkKind === "tap" ? "خبطة إيد تحت الطربيزة" : "غمزة عين";
+        var how = me.winkKind === "kick" ? "خبطة رجل تحت الطربيزة" : me.winkKind === "tap" ? "خبطة إيد على إيدك" : "غمزة عين";
         alertBox.innerHTML = "<b>حد غمزلك 👀</b><p>حسيت بـ" + how + ". بص حوالين بسرعة — مين اللي عمل الحركة؟</p>" +
           '<div class="wk-row3"><button data-wk="down">نزّل ورقتك</button><button data-wk="wait">استنى شوية</button></div>';
       }
