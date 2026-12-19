@@ -9,6 +9,7 @@
 
   function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
   function unit(a) { var l = sqrt(dot(a, a)) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }
+  function len3(x, y, z) { return sqrt(x * x + y * y + z * z) || 1; }
   function lerp(a, b, t) { return a + (b - a) * t; }
   function lerp3(a, b, t) { return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]; }
   function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
@@ -162,6 +163,11 @@
   var CARD_R = 0.50, HAND_R = 0.72, CARD_HL = 0.072, CARD_HW = 0.037;
   var PICK_H = 0.184, PICK_W = 0.088, HELD_H = 0.176, HELD_W = 0.084;
   var HEAD_R = 0.118, HEAD_Z = 1.19;
+  var CARD_DROP_MS = 340;
+  /* مدة حركة كل نوع غمزة: العين عادية، الرجل أسرع شوية، والإيد خبطة
+     سريعة من تحت الطربيزة لتحتها. */
+  var EVENT_MS = { wink: 2000, kick: 1500, tap: 700 };
+  function eventMs(kind) { return EVENT_MS[kind] || 2000; }
 
   var SKINS = ["#e9b78d", "#cf9264", "#b07447", "#f1cba6", "#95603a", "#dfa878", "#c18458", "#f3d5b6", "#a56b3d", "#e3ae82"];
   var HAIRS = ["#241a14", "#2e2018", "#1b1410", "#3a2a1e", "#171310", "#33241a", "#20180f", "#2a1d15", "#241b13", "#1e1610"];
@@ -312,6 +318,7 @@
     this.cam = new Camera();
     this.lookYaw = 0; this.lookPitch = 0;
     this.static = []; this.heads = []; this.seatG = []; this.cardHit = [];
+    this.cards = []; this.cardMode = {}; this.cardDrop = {};
     this.ids = []; this.myIdx = 0; this.st = null; this.me = null;
     this.events = []; this.raf = 0; this.dpr = 1;
     this.duck = 0; this.duckT = 0;
@@ -465,29 +472,33 @@
       }
     }
     /* الورق كله مفرود في نص الطربيزة على ضهره، قد عدد اللاعبين. أي حد بياخد
-       أي ورقة من اللي واقفة. الورقة اللي اتسحبت بتفضل مكانها بس بتنام على
-       ضهرها على الطربيزة، فمحدش بيشوف وشها. */
+       أي ورقة من اللي واقفة. الورقة اللي اتسحبت بتختفي من على الطربيزة طول
+       ما هي في إيد صاحبها، وبترجع تنزل على الطربيزة على ضهرها لما ينزّلها. */
     var picks = (this.st && this.st.picks) || {};
+    var downs = (this.st && this.st.down) || {};
     var myId = this.ids[this.myIdx], ids = this.ids, key;
     var taken = {};
     for (key in picks) if (ids.indexOf(key) >= 0) taken[picks[key]] = key;
     var faceAng = this.seatAng(this.myIdx);
     var tAx = [-sin(faceAng), cos(faceAng)];
     var gap = n > 1 ? min(0.165, 0.80 / (n - 1)) : 0;
+    var prevMode = this.cardMode || {};
+    this.cardMode = {};
+    this.cards = [];
     for (i = 0; i < n; i++) {
       var dx = (i - (n - 1) / 2) * gap;
       var cpos = [tAx[0] * dx, tAx[1] * dx];
-      if (taken[i] != null) {
-        /* اتسحبت: نايمة على الطربيزة على ضهرها */
-        pushCard(F, cpos[0], cpos[1], TABLE_TOP + 0.004, faceAng, {
-          h: HELD_H, w: HELD_W, tilt: -PI / 2,
-          outer: { face: false }, inner: { face: false }
-        });
+      var holder = taken[i];
+      /* up = واقفة على الطربيزة، off = في إيد صاحبها مش باينة،
+         flat = نزلها فبقت نايمة على ضهرها على الطربيزة */
+      var mode = holder == null ? "up" : (downs[holder] ? "flat" : "off");
+      this.cardMode[i] = mode;
+      if (mode === "off") { delete this.cardDrop[i]; continue; }
+      if (mode === "flat") {
+        this.cards.push({ slot: i, cx: cpos[0], cy: cpos[1], ang: faceAng, h: HELD_H, w: HELD_W, tilt: -PI / 2 });
+        if (prevMode[i] === "off" && this.now) this.cardDrop[i] = this.now;
       } else {
-        pushCard(F, cpos[0], cpos[1], TABLE_TOP + 0.004, faceAng, {
-          h: PICK_H, w: PICK_W,
-          outer: { face: false }, inner: { face: false }
-        });
+        this.cards.push({ slot: i, cx: cpos[0], cy: cpos[1], ang: faceAng, h: PICK_H, w: PICK_W });
         this.cardHit.push({
           slot: i, cx: cpos[0], cy: cpos[1], z: TABLE_TOP + 0.004,
           ang: faceAng, h: PICK_H, w: PICK_W
@@ -508,7 +519,7 @@
     for (var i = this.events.length - 1; i >= 0; i--) {
       var e = this.events[i];
       if (e.from !== k) continue;
-      var t = (this.now - e.t0) / 2000;
+      var t = (this.now - e.t0) / eventMs(e.kind);
       if (t < 0 || t > 1) continue;
       return { kind: e.kind, t: t, to: e.to };
     }
@@ -518,7 +529,7 @@
     for (var i = this.events.length - 1; i >= 0; i--) {
       var e = this.events[i];
       if (e.to !== k || e.from === k) continue;
-      var t = (this.now - e.t0) / 2000;
+      var t = (this.now - e.t0) / eventMs(e.kind);
       if (t < 0 || t > 1) continue;
       return { kind: e.kind, t: t };
     }
@@ -553,10 +564,24 @@
       var layer = 1;
       var tapping = an && an.kind === "tap" && s === sideTo;
       if (tapping) {
-        var under0 = [hd[0], hd[1], 0.60];
-        var tg = this.seatPos(an.to, 0.95, 0.56);
-        hd = lerp3(under0, tg, ease * 0.8);
-        el = lerp3(el, [lerp(hd[0], sh[0], 0.35), lerp(hd[1], sh[1], 0.35), 0.60], ease);
+        /* الخبطة بالإيد من تحت الطربيزة لتحتها: الإيد بتنزل من حرف
+           الطربيزة وتتحرك تحت السطح ناحية اللي قاعد جنبه، وما بتطلعش
+           فوق السطح خالص. */
+        var dip = clamp(ease / 0.26, 0, 1);
+        var slide = clamp((ease - 0.16) / 0.84, 0, 1);
+        var underMe = this.seatPos(k, 0.64, 0.60);
+        var underTo = this.seatPos(an.to, 0.44, 0.575);
+        var deep = lerp3(
+          [underMe[0] + ax.r[0] * 0.10 * s, underMe[1] + ax.r[1] * 0.10 * s, underMe[2]],
+          [underTo[0] + ax.r[0] * 0.05 * s, underTo[1] + ax.r[1] * 0.05 * s, underTo[2]],
+          slide
+        );
+        /* الكوع بيفضل جنب الجسم بره الطربيزة، والساعد هو اللي بيدخل
+           تحت السطح — فالدراع مش بتمشي فوق الطربيزة خالص. */
+        var elUnder = this.seatPos(k, SEAT_R - 0.62, 0.64);
+        elUnder = [elUnder[0] + ax.r[0] * 0.22 * s, elUnder[1] + ax.r[1] * 0.22 * s, 0.64];
+        hd = lerp3(hd, deep, dip);
+        el = lerp3(el, elUnder, dip);
         layer = 0.5;
       } else if (rk && s === (sideTo > 0 ? -1 : 1)) {
         hd = [hd[0], hd[1], hd[2] + rk];
@@ -576,9 +601,14 @@
       ankle = [ankle[0] + ax.r[0] * 0.125 * s, ankle[1] + ax.r[1] * 0.125 * s, ankle[2]];
       var kicking = an && an.kind === "kick" && s === sideTo;
       if (kicking) {
-        var shin = this.seatPos(an.to, 0.82, 0.34);
-        ankle = lerp3(ankle, shin, ease * 0.7);
-        knee = lerp3(knee, [lerp(ankle[0], knee[0], 0.45), lerp(ankle[1], knee[1], 0.45), 0.47], ease * 0.55);
+        /* الرجل بس اللي بتتحرك. الجسم والفخد قاعدين زي ما هما بالظبط،
+           والقصبة (من الركبة لتحت) بتمتد ناحية اللي قاعد جنبه تحت الطربيزة. */
+        var shinLen = len3(ankle[0] - knee[0], ankle[1] - knee[1], ankle[2] - knee[2]);
+        var kickTo = this.seatPos(an.to, 0.72, 0.36);
+        var d0 = unit([ankle[0] - knee[0], ankle[1] - knee[1], ankle[2] - knee[2]]);
+        var d1 = unit([kickTo[0] - knee[0], kickTo[1] - knee[1], kickTo[2] - knee[2]]);
+        var dd = unit([lerp(d0[0], d1[0], ease), lerp(d0[1], d1[1], ease), lerp(d0[2], d1[2], ease)]);
+        ankle = [knee[0] + dd[0] * shinLen, knee[1] + dd[1] * shinLen, knee[2] + dd[2] * shinLen];
       }
       if (rk) { ankle = [ankle[0] + ax.r[0] * rk * s, ankle[1] + ax.r[1] * rk * s, ankle[2] + rk * 0.3]; }
       bone(list, hip, knee, 0.235, 0.165, g.trouser, 0.5);
@@ -774,6 +804,25 @@
 
     var list = [];
     for (i = 0; i < this.static.length; i++) this._push3(list, this.static[i], this.static[i].p);
+
+    /* الورق اللي على الطربيزة. الورقة اللي بتنزل بتقع من فوق شوية قبل ما تستقر. */
+    var cq = [];
+    for (i = 0; i < this.cards.length; i++) {
+      var cd = this.cards[i], dz = 0, dropAt = this.cardDrop[cd.slot];
+      if (dropAt != null) {
+        var dEl = this.now - dropAt;
+        if (dEl < 0) dEl = 0;
+        if (dEl < CARD_DROP_MS) {
+          var du = dEl / CARD_DROP_MS;
+          dz = (1 - du) * (1 - du) * 0.115;
+        } else delete this.cardDrop[cd.slot];
+      }
+      pushCard(cq, cd.cx, cd.cy, TABLE_TOP + 0.004 + dz, cd.ang, {
+        h: cd.h, w: cd.w, tilt: cd.tilt,
+        outer: { face: false }, inner: { face: false }
+      });
+    }
+    for (i = 0; i < cq.length; i++) this._push3(list, cq[i], cq[i].p);
 
     /* الوشوش: عين الغماز بتبص على اللي اختاره، والعين اللي ناحيته هي اللي بتغمز */
     for (i = 0; i < this.heads.length; i++) {
