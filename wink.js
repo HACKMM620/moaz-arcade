@@ -1137,12 +1137,12 @@
 
     if (msg.a === "down") {
       if (g.phase !== "play") return false;
-      if (pid === g.winker || g.down[pid] || g.out[pid]) return false;
-      var wasWinked = !!g.winkedAt[pid];
+      if (g.down[pid] || g.out[pid]) return false;
       g.down[pid] = true;
-      /* اللي اتغمزله ونزّل ورقته مابيتسألش «مين اللي غمزلك» — عشان
-         الغماز ميتكشفش. السؤال بس للي ينزّل ورقته من غير ما حد يغمزله. */
-      if (!wasWinked) {
+      /* الغماز يقدر ينزّل ورقته في أي وقت زي أي حد. وآخر واحد يفضل في
+         الدور هو اللي عليه يقول مين الغماز — سواء كان حد غمزله أو لأ.
+         اللي ينزّل ورقته بدري بيمشي من غير سؤال، عشان الغماز ميتكشفش. */
+      if (g.winker && pid !== g.winker && alive(g).length === 0) {
         g.acc = { by: pid };
         g.accUntil = now + ACCUSE_MS;
       }
@@ -1278,7 +1278,7 @@
         st.pickCount + " من " + st.seats.length + " اختاروا. اللي معاه ١ و ١ هو الغماز.</p></div>";
     }
     if (me.accuse) {
-      var html = '<div class="wk-accuse"><b>مين اللي غمزلك؟</b><p>اختار اسم. لو غلط هتخرج من الدور.</p><div class="wk-names">';
+      var html = '<div class="wk-accuse"><b>مين الغماز؟</b><p>انت آخر واحد في الدور — اختار اسم. لو غلط هتخرج من الدور.</p><div class="wk-names">';
       for (i = 0; i < st.seats.length; i++) {
         id = st.seats[i];
         if (id === ctx.meId) continue;
@@ -1304,7 +1304,9 @@
       for (i = 0; i < list.length; i++) {
         h += '<button data-wk="act" data-id="' + esc(list[i]) + '"' + (cool ? " disabled" : "") + ">" + esc(ctx.name(list[i])) + "</button>";
       }
-      h += "</div>" + (cool ? '<p class="wk-hint">استنى شوية قبل الحركة اللي بعدها.</p>' : "") + "</div>";
+      h += "</div>" + (cool ? '<p class="wk-hint">استنى شوية قبل الحركة اللي بعدها.</p>' : "") +
+        '<button class="wk-skip" data-wk="down">نزّل ورقتك</button>' +
+        '<p class="wk-hint">لو نزّلت ورقتك بدري هتخرج من الدور والباقي هيكمّلوا.</p></div>';
       return h;
     }
     if (me.down || me.out) return '<div class="wk-act"><p class="wk-hint">انت خارج الدور — بتتفرج.</p></div>';
