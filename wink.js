@@ -179,9 +179,10 @@
 
   /* الكارت واقف على حرفه القصير وميّل لورا شوية.
      الوش البراني بيبص على صاحب الكارت، والجواني على وسط الطربيزة. */
-  function cardPts(cx, cy, z, ang, h, w) {
+  function cardPts(cx, cy, z, ang, h, w, tilt) {
     var ro = [cos(ang), sin(ang), 0], t = [-sin(ang), cos(ang), 0];
-    var st = sin(CARD_TILT), ct = cos(CARD_TILT), ht = CARD_TH / 2;
+    if (tilt == null) tilt = CARD_TILT;
+    var st = sin(tilt), ct = cos(tilt), ht = CARD_TH / 2;
     var up = [ro[0] * st, ro[1] * st, ct];
     var nn = [ro[0] * ct, ro[1] * ct, -st];
     function P(su, sv, sgn) {
@@ -198,7 +199,7 @@
 
   /* opt = { h, w, outer: art, inner: art } و art = { face: bool, val: n } */
   function pushCard(out, cx, cy, z, ang, opt) {
-    var g = cardPts(cx, cy, z, ang, opt.h, opt.w);
+    var g = cardPts(cx, cy, z, ang, opt.h, opt.w, opt.tilt);
     var t = g.t, ro = g.ro, i, j;
     var anyFace = (opt.outer && opt.outer.face) || (opt.inner && opt.inner.face);
     /* ظل الكارت على الطربيزة */
@@ -415,7 +416,7 @@
   Scene.prototype.setup = function (seats, myId, st, me) {
     this.ids = (seats || []).slice();
     this.myIdx = max(0, this.ids.indexOf(myId));
-    this.st = st || { seats: this.ids, down: {}, values: {}, picks: {} };
+    this.st = st || { seats: this.ids, down: {}, picks: {} };
     this.me = me || {};
     var F = [], n = this.ids.length, i, k;
     this.static = F; this.heads = []; this.seatG = []; this.cardHit = [];
@@ -463,41 +464,35 @@
         });
       }
     }
-    /* الكروت: قد عدد اللاعبين واقفة على الطربيزة + كارت قدام كل لاعب بعد ما يسحب */
+    /* الورق كله مفرود في نص الطربيزة على ضهره، قد عدد اللاعبين. أي حد بياخد
+       أي ورقة من اللي واقفة. الورقة اللي اتسحبت بتفضل مكانها بس بتنام على
+       ضهرها على الطربيزة، فمحدش بيشوف وشها. */
     var picks = (this.st && this.st.picks) || {};
-    var myId = this.ids[this.myIdx], ids = this.ids;
-    function pickedSlot(k) {
-      var v = picks[ids[k]];
-      return v == null ? null : v;
-    }
+    var myId = this.ids[this.myIdx], ids = this.ids, key;
+    var taken = {};
+    for (key in picks) if (ids.indexOf(key) >= 0) taken[picks[key]] = key;
+    var faceAng = this.seatAng(this.myIdx);
+    var tAx = [-sin(faceAng), cos(faceAng)];
+    var gap = n > 1 ? min(0.165, 0.80 / (n - 1)) : 0;
     for (i = 0; i < n; i++) {
-      if (pickedSlot(i) != null) continue;
-      var ca = this.seatAng(i);
-      var cpos = [CARD_R * cos(ca), CARD_R * sin(ca)];
-      pushCard(F, cpos[0], cpos[1], TABLE_TOP + 0.004, this.seatAng(this.myIdx), {
-        h: PICK_H, w: PICK_W,
-        outer: { face: false }, inner: { face: false }
-      });
-      this.cardHit.push({ slot: i, cx: cpos[0], cy: cpos[1], z: TABLE_TOP + 0.004, ang: this.seatAng(this.myIdx), h: PICK_H, w: PICK_W });
-    }
-    for (i = 0; i < n; i++) {
-      if (pickedSlot(i) == null) continue;
-      var pa = this.seatAng(i);
-      /* الكارت بيبقى قدام صاحبه، بس بيلف شوية ناحية الكاميرا عشان يبان */
-      var camA = this.seatAng(this.myIdx), da = pa - camA;
-      while (da > PI) da -= PI * 2;
-      while (da < -PI) da += PI * 2;
-      var pAng = pa - clamp(da * 0.34, -0.60, 0.60);
-      var ppos = [HAND_R * cos(pa), HAND_R * sin(pa)];
-      var isDown = !!(this.st.down && this.st.down[this.ids[i]]);
-      var mine = this.ids[i] === myId;
-      var val = mine ? ((this.me && this.me.card) || 0)
-                     : ((this.st.values && this.st.values[this.ids[i]]) || 0);
-      pushCard(F, ppos[0], ppos[1], TABLE_TOP + 0.004, pAng, {
-        h: HELD_H, w: HELD_W,
-        outer: (mine || isDown) ? { face: true, val: val } : { face: false },
-        inner: isDown ? { face: true, val: val } : { face: false }
-      });
+      var dx = (i - (n - 1) / 2) * gap;
+      var cpos = [tAx[0] * dx, tAx[1] * dx];
+      if (taken[i] != null) {
+        /* اتسحبت: نايمة على الطربيزة على ضهرها */
+        pushCard(F, cpos[0], cpos[1], TABLE_TOP + 0.004, faceAng, {
+          h: HELD_H, w: HELD_W, tilt: -PI / 2,
+          outer: { face: false }, inner: { face: false }
+        });
+      } else {
+        pushCard(F, cpos[0], cpos[1], TABLE_TOP + 0.004, faceAng, {
+          h: PICK_H, w: PICK_W,
+          outer: { face: false }, inner: { face: false }
+        });
+        this.cardHit.push({
+          slot: i, cx: cpos[0], cy: cpos[1], z: TABLE_TOP + 0.004,
+          ang: faceAng, h: PICK_H, w: PICK_W
+        });
+      }
     }
     this.cam.pos = this.seatPos(this.myIdx, CAM_R, CAM_H);
     if (this.cam.yaw == null) this.cam.yaw = 0;
@@ -958,7 +953,9 @@
   Scene.prototype.tapAt = function (px, py) {
     var best = null;
     for (var i = 0; i < this.cardHit.length; i++) {
-      var qs = this.cardQuads(this.cardHit[i]);
+      var ch = this.cardHit[i];
+      /* مساحة الدوس أكبر من الكارت نفسه شوية — الورقة صغيرة وصعب تتلمس بدقة */
+      var qs = this.cardQuads({ cx: ch.cx, cy: ch.cy, z: ch.z, ang: ch.ang, h: ch.h * 1.20, w: ch.w * 1.55 });
       for (var k = 0; k < qs.length; k++) {
         if (inQuad(px, py, qs[k].pts) && (!best || qs[k].z < best.z)) best = { slot: this.cardHit[i].slot, z: qs[k].z };
       }
@@ -1053,7 +1050,7 @@
       if (g.picks[pid] != null) return false;
       var slot = parseInt(msg.slot, 10);
       if (!(slot >= 0 && slot < g.slotVals.length)) return false;
-      for (var q in g.picks) if (parseInt(q, 10) === slot) return false;
+      for (var q in g.picks) if (g.picks[q] === slot) return false;
       g.picks[pid] = slot;
       if (g.slotVals[slot] === 8) g.winker = pid;
       sync(g);
@@ -1117,13 +1114,11 @@
 
   function pub(g) {
     sync(g);
-    var values = {}, id;
-    for (id in g.down) if (g.down[id]) values[id] = g.slotVals[g.picks[id]];
     return {
       type: "wink", seats: g.seats.slice(), phase: g.phase, picks: g.picks,
       down: g.down, out: g.out, seq: g.seq, events: g.events.slice(),
       log: g.log.slice(-8), winner: g.winner, accBy: g.acc ? g.acc.by : null,
-      values: values, startedAt: g.startedAt, cooldown: COOLDOWN,
+      startedAt: g.startedAt, cooldown: COOLDOWN,
       pickCount: pickedCount(g), maxPlayers: MAX_PLAYERS
     };
   }
@@ -1133,7 +1128,7 @@
     var opts = [], i;
     for (i = 0; i < g.slotVals.length; i++) {
       var taken = false;
-      for (var q in g.picks) if (parseInt(q, 10) === i) taken = true;
+      for (var q in g.picks) if (g.picks[q] === i) taken = true;
       if (!taken) opts.push(i);
     }
     return {

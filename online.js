@@ -146,7 +146,7 @@
     meId: "", myName: "", room: null, priv: null, g: null,
     chat: [], screen: "home", dead: false, chatDraft: "", chessSel: null, muted: false,
     cid: "", gone: {}, tries: 0, rejoinTimer: 0,
-    tab: "create", roomName: "", drafts: {}, hashDone: false
+    tab: "create", roomName: "", drafts: {}, hashDone: false, kicked: false
   };
 
   function esc(s) {
@@ -730,7 +730,7 @@
     if (!rooms.length) {
       el.innerHTML = '<p class="on-note">' +
         (near.net.key
-          ? "مفيش غرف جنبك دلوقتي. أول ما حد يعمل غرفة على نفس الشبكة، اسم الغرفة هيظهر هنا لوحده."
+          ? "مفيش غرف جنبك دلوقتي. أول ما حد يعمل غرفة على نفس الشبكة، هتظهر هنا لوحدها."
           : (near.net.tried
             ? "مش قادرين نشوف شبكتك دلوقتي، فالغرف مش هتظهر لوحدها. اكتب كود الغرفة اللي فوق وادخل."
             : "بندوّر على الشبكة… الغرف بتظهر هنا لو التليفونين على نفس الواي فاي.")) +
@@ -753,12 +753,12 @@
     hideBanner();
     var name = draft("nameInput", app.myName || "المضيف");
     setName(String(name).trim() || "المضيف");
-    var rname = String(draft("roomNameInput", "")).trim().slice(0, 24);
-    app.roomName = rname || ("غرفة " + (app.myName || "صاحبك"));
+    app.roomName = "";
     var code = randomCode(5);
     app.code = code;
     app.cid = clientId();
     app.tries = 0;
+    app.kicked = false;
     setPill("بيفتح الغرفة…");
     try {
       app.peer = new Peer(PREFIX + code, { config: ICE });
@@ -903,6 +903,7 @@
     app.cid = clientId();
     app.tries = 0;
     app.dead = false;
+    app.kicked = false;
     setPill("بيدور على الغرفة…");
     if (!window.RTCPeerConnection) {
       setPill("فشل الاتصال", "bad");
@@ -1043,6 +1044,7 @@
 
   function guestOnData(msg) {
     if (!msg || typeof msg !== "object") return;
+    if (app.kicked) return;
     if (msg.t === "ping") { try { if (app.conn && app.conn.open) app.conn.send({ t: "pong" }); } catch (e) {} return; }
     if (msg.t === "pong") return;
     if (msg.t === "welcome") {
@@ -1058,6 +1060,16 @@
       app.priv = msg.me;
       app.screen = msg.room.started ? "game" : "lobby";
       render();
+    } else if (msg.t === "closed") {
+      // قفل الغرفة نهائي: بنقفل الاتصال وبنرفض أي رسالة جاية بعده، عشان
+      // مايرجعش يفتح شاشة اللعبة تاني لو وصلته آخر حالة من المضيف.
+      app.dead = true;
+      app.kicked = true;
+      try { leaveRoom(); } catch (e) {}
+      app.kicked = true;
+      app.screen = "home";
+      try { render(); } catch (e) {}
+      showBanner(msg.msg || "المضيف قفل الغرفة — خرجت منها.");
     } else if (msg.t === "chat") {
       addChat(msg.name || "", msg.text || "", msg.sys);
     } else if (msg.t === "err") {
@@ -1072,7 +1084,9 @@
     penClearTimers();
     penTeardown();
     try {
-      if (app.isHost) broadcast({ t: "err", msg: "المضيف خرج من الغرفة." });
+      // المضيف لما يقفل الغرفة بيبلّغ الكل يقفل معاه على طول، بدل ما يفضلوا
+      // بيحاولوا يرجعوا لغرفة مش موجودة.
+      if (app.isHost) broadcast({ t: "closed", msg: "المضيف قفل الغرفة." });
       if (app.peer) app.peer.destroy();
     } catch (e) {}
     app.peer = null; app.conn = null; app.conns = {}; app.isHost = false;
@@ -1457,8 +1471,11 @@
     app.g.names = winkNames();
   }
   function winkSend(msg) {
-    if (!app.room || !app.room.started || !app.g || app.g.type !== "wink") return;
+    // الضيف مالوش app.g (اللعبة كلها عند المضيف) — كان الشرط ده بيمنع أي
+    // حركة منه إنها تتبعت، فماكانش بيقدر يسحب ورقته أصلاً.
+    if (!app.room || !app.room.started) return;
     if (app.isHost) {
+      if (!app.g || app.g.type !== "wink") return;
       if (window.Wink.action(app.g, app.meId, msg)) pushRoom(true);
     } else if (app.conn && app.conn.open) {
       app.conn.send({ t: "act", a: msg.a, kind: msg.kind, to: msg.to, slot: msg.slot });
@@ -1514,9 +1531,8 @@
     var body;
     if (tab === "create") {
       body = nameField +
-        '<div class="on-field"><label>اسم الغرفة</label><input id="roomNameInput" class="on-input" maxlength="24" placeholder="' + esc("غرفة " + (name || "صاحبك")) + '" value="' + esc(draft("roomNameInput", "")) + '"></div>' +
         '<button class="on-btn on-btn-primary" data-act="create">إنشاء الغرفة</button>' +
-        '<p class="on-note">الغرفة بتتفتح الأول، وبعدها انت اللي بتدخلها بزرار. صاحبك لو جنبك وعلى نفس الواي فاي هيلاقي اسم الغرفة في «انضم بكود».</p>' +
+        '<p class="on-note">الغرفة بتتفتح الأول، وبعدها انت اللي بتدخلها بزرار. صاحبك لو جنبك وعلى نفس الواي فاي هيلاقي الغرفة في «انضم بكود» بالكود.</p>' +
         nearBlock();
     } else {
       body = nameField +
@@ -1545,13 +1561,12 @@
     var waiting = room.players.filter(function (p) { return !p.host && p.connected; }).length;
     view.innerHTML =
       '<div class="on-card on-center">' +
-        '<p class="on-note">الغرفة اتفتحت — اسمها</p>' +
-        '<div class="on-big">' + esc(room.name || ("غرفة " + room.code)) + "</div>" +
+        '<p class="on-note">الغرفة اتفتحت — كودها</p>' +
         '<div class="on-code">' + esc(room.code) + "</div>" +
         '<div class="on-row"><button class="on-btn" data-act="copycode">انسخ الكود</button><button class="on-btn" data-act="copylink">انسخ اللينك</button></div>' +
         '<button class="on-btn on-btn-primary" data-act="enterroom">ادخل الغرفة</button>' +
         (waiting ? '<p class="on-note">فيه ' + waiting + " مستني جوه — ادخل عشان تبدأوا.</p>" : "") +
-        '<p class="on-note">انت لسه بره الغرفة. صاحبك لو جنبك وعلى نفس الواي فاي هيلاقي اسم الغرفة ده في «انضم بكود» ويدخل على طول.</p>' +
+        '<p class="on-note">انت لسه بره الغرفة. صاحبك لو جنبك وعلى نفس الواي فاي هيلاقيها في «انضم بكود» ويكتب الكود ده.</p>' +
         '<button class="on-btn on-btn-ghost" data-act="home">إلغاء الغرفة</button>' +
       "</div>";
   }
@@ -1572,7 +1587,6 @@
     var count = room.players.filter(function (p) { return p.connected; }).length;
     view.innerHTML =
       '<div class="on-card on-center">' +
-        (room.name ? '<p class="on-note">' + esc(room.name) + "</p>" : "") +
         "<p>كود الغرفة</p>" +
         '<div class="on-code">' + esc(room.code) + "</div>" +
         '<div class="on-row"><button class="on-btn" data-act="copycode">انسخ الكود</button><button class="on-btn" data-act="copylink">انسخ اللينك</button></div>' +
@@ -2055,6 +2069,11 @@
     if (t.id === "nameInput" || t.id === "codeInput" || t.id === "roomNameInput") app.drafts[t.id] = t.value;
   });
   leaveBtn.addEventListener("click", leaveRoom);
+  // قفل التاب أو الخروج من الصفحة عند المضيف = قفل الغرفة للكل.
+  window.addEventListener("pagehide", function () {
+    if (!app.isHost || !app.room) return;
+    try { broadcast({ t: "closed", msg: "المضيف قفل الغرفة." }); } catch (e) {}
+  });
   window.addEventListener("beforeunload", function () {
     try { if (app.peer) app.peer.destroy(); } catch (e) {}
   });
