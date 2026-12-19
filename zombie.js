@@ -1,7 +1,7 @@
 /* zombie.js — 3D raycasting zombie shooter for لمه */
 (function () {
   "use strict";
-  var BUILD = "2026.12.18-2225";
+  var BUILD = "2026.12.19-1150";
   // If this file was loaded by a stale copy of the page (no ?v= on the script
   // tag), the phone is holding an old build. Reload once onto a versioned URL
   // so the browser has to fetch the current files.
@@ -20,7 +20,7 @@
   })();
 
   var view = document.getElementById("view");
-  var vctx = view.getContext("2d");
+  var vctx = view.getContext("2d", { alpha: false });
   var mini = document.getElementById("minimap");
   var mctx = mini.getContext("2d");
   var msgEl = document.getElementById("msg");
@@ -47,6 +47,32 @@
   var mapZone = document.getElementById("mapZone");
   var mapWave = document.getElementById("mapWave");
 
+  // combo counter, boss bar and wave banner: created here so the page markup
+  // does not have to change
+  var comboEl = null, bossEl = null, bossFill = null, bannerEl = null;
+  (function hudExtras() {
+    var host = document.querySelector(".zg");
+    if (!host) return;
+    comboEl = document.createElement("div");
+    comboEl.className = "zg-combo";
+    host.appendChild(comboEl);
+    bossEl = document.createElement("div");
+    bossEl.className = "zg-boss";
+    bossEl.innerHTML = '<span class="zg-boss-t">الزعيم</span><span class="zg-boss-track"><i></i></span>';
+    host.appendChild(bossEl);
+    bossFill = bossEl.querySelector("i");
+    bannerEl = document.createElement("div");
+    bannerEl.className = "zg-banner";
+    host.appendChild(bannerEl);
+  })();
+  function waveBanner(text) {
+    if (!bannerEl) return;
+    bannerEl.textContent = text;
+    bannerEl.classList.remove("is-on");
+    void bannerEl.offsetWidth;
+    bannerEl.classList.add("is-on");
+  }
+
   var MAP_W = 130, MAP_H = 130;
   var map = new Uint8Array(MAP_W * MAP_H);
   var flow = new Int16Array(MAP_W * MAP_H);
@@ -64,7 +90,7 @@
     level: 1, scale: 0.8, colStep: 1, floorX: 2, floorY: 2,
     particleCap: 150, smokeCap: 22, mapHz: 8, maxZombies: 46
   };
-  var perf = { ema: 16.7, cost: 0, warm: 0, samples: 0, refresh: 16.7, minDelta: 999, cooldown: 0, bias: 1, fps: 60 };
+  var perf = { ema: 16.7, cost: 0, warm: 0, samples: 0, refresh: 16.7, minDelta: 999, cooldown: 0, bias: 1, fps: 60, upHold: 0 };
 
   var AR = "٠١٢٣٤٥٦٧٨٩";
   function ar(n) { return String(Math.round(n)).replace(/[0-9]/g, function (d) { return AR[+d]; }); }
@@ -320,6 +346,21 @@
         tn(t, "sawtooth", 240, 48, 1.3, 0.18);
         tn(t + 0.1, "sine", 120, 34, 1.2, 0.22);
       },
+      boom: function () {
+        if (!ready() || !gate("boom", 55)) return;
+        var t = ctx.currentTime;
+        nz(t, 0.55, "lowpass", 900, 90, 0.7, 0.6);
+        tn(t, "sine", 120, 32, 0.5, 0.46);
+        tn(t + 0.02, "square", 72, 30, 0.3, 0.18);
+        nz(t + 0.06, 0.4, "bandpass", 420, 120, 1.1, 0.22);
+      },
+      fury: function () {
+        if (!ready()) return;
+        var t = ctx.currentTime;
+        tn(t, "sawtooth", 170, 520, 0.5, 0.16);
+        tn(t + 0.13, "sawtooth", 230, 700, 0.5, 0.13);
+        tn(t, "sine", 58, 120, 0.75, 0.2);
+      },
       click: function () {
         if (!ready()) return;
         var t = ctx.currentTime;
@@ -559,6 +600,60 @@
   }
   var LSPR = { ammo: makeLoot("ammo"), health: makeLoot("health"), shotgun: makeLoot("shotgun"), rifle: makeLoot("rifle") };
 
+  // ---------- explosive barrels ----------
+  function makeBarrel() {
+    var c = document.createElement("canvas");
+    c.width = 56; c.height = 84;
+    var g = c.getContext("2d");
+    var grad = g.createLinearGradient(0, 0, 56, 0);
+    grad.addColorStop(0, "#4d130d");
+    grad.addColorStop(0.35, "#c8341f");
+    grad.addColorStop(0.62, "#e2552f");
+    grad.addColorStop(1, "#4f150f");
+    g.fillStyle = grad;
+    g.fillRect(5, 8, 46, 72);
+    g.fillStyle = "rgba(20,8,6,.6)";
+    g.beginPath(); g.ellipse(28, 8, 23, 5.5, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = "rgba(12,6,5,.5)";
+    g.fillRect(5, 27, 46, 5);
+    g.fillRect(5, 57, 46, 5);
+    g.fillStyle = "#ffd34a";
+    for (var i = 0; i < 4; i++) {
+      g.save(); g.translate(9 + i * 12, 38); g.rotate(-0.55);
+      g.fillRect(0, 0, 5, 15); g.restore();
+    }
+    g.fillStyle = "rgba(255,255,255,.18)";
+    g.fillRect(11, 12, 4, 64);
+    return c;
+  }
+  var BARREL_SPR = makeBarrel();
+
+  function placeBarrels(rnd) {
+    G.barrels = [];
+    var want = 16 + Math.floor(rnd() * 6);
+    for (var i = 0; i < want; i++) {
+      var s2 = findOpenSpot(rnd, 5, G.player.x, G.player.y, 400);
+      if (!s2) continue;
+      G.barrels.push({ x: s2.x, y: s2.y, hp: 30, gone: false });
+    }
+  }
+
+  function barrelAlong(ang, range) {
+    var dx = Math.cos(ang), dy = Math.sin(ang);
+    var px = G.player.x, py = G.player.y;
+    var best = null, bestD = range;
+    for (var i = 0; i < G.barrels.length; i++) {
+      var b = G.barrels[i];
+      if (b.gone) continue;
+      var vx = b.x - px, vy = b.y - py;
+      var proj = vx * dx + vy * dy;
+      if (proj < 0.4 || proj > bestD) continue;
+      if (Math.abs(vx * dy - vy * dx) > 0.52) continue;
+      best = b; bestD = proj;
+    }
+    return best;
+  }
+
   // ---------- map ----------
   var interiors = [];
   var zones = [];
@@ -780,7 +875,8 @@
     zombies: [], loot: [], crates: [], particles: [], nums: [], wave: 0, nextWaveIn: 0, running: false, over: false,
     lastShot: 0, reloading: 0, bob: 0, shake: 0, flash: 0, damage: 0, recoil: 0, reloadT: 0, nearCrate: null,
     flowTimer: 0, rnd: mulberry32(1337), elapsed: 0, emptyT: 0,
-    paused: false, alive: 0, hordeT: 10, zone: "", zoneT: 0
+    paused: false, alive: 0, hordeT: 10, zone: "", zoneT: 0,
+    barrels: [], combo: 0, comboT: 0, fury: 0, lastKillAt: 0
   };
 
   // ---------- world helpers, particles and effects ----------
@@ -1332,16 +1428,31 @@
   function resize() {
     var cw = view.clientWidth || window.innerWidth;
     var ch = view.clientHeight || window.innerHeight;
-    W = Math.max(200, Math.round(cw * PERF.scale));
-    H = Math.max(150, Math.round(ch * PERF.scale));
-    view.width = W; view.height = H;
-    zbuf = new Float32Array(W + 4);
-    floorCanvas = null;
-    floorCtx = null;
-    floorImg = null;
-    floorU32 = null;
-    skyCanvas = null;
+    var nw = Math.max(200, Math.round(cw * PERF.scale));
+    var nh = Math.max(150, Math.round(ch * PERF.scale));
+    if (nw !== W || nh !== H || view.width !== nw || view.height !== nh) {
+      W = nw; H = nh;
+      // Setting the size of a canvas wipes it. The wipe is what showed up as
+      // the screen going black: the old code resized at the end of a frame and
+      // let the browser paint the empty canvas. Now the frame goes back on in
+      // the same task, so the wipe is never what the screen gets to show.
+      view.width = W; view.height = H;
+      zbuf = new Float32Array(W + 4);
+      floorCanvas = null;
+      floorCtx = null;
+      floorImg = null;
+      floorU32 = null;
+      skyCanvas = null;
+      repaintSync();
+    }
     if (miniStatic && G.running) drawMinimap(true);
+  }
+
+  // A frame in the same task as the wipe. If drawing is not possible yet (the
+  // menu, the map, game over), the overlays cover the canvas anyway.
+  function repaintSync() {
+    if (!G.running || G.paused || G.over) return;
+    try { render(); } catch (e) {}
   }
 
 
@@ -1360,7 +1471,7 @@
     msgEl._t = setTimeout(function () { msgEl.classList.remove("is-on"); }, ms || 2200);
   }
 
-  var hudCache = { hp: -1, ammo: -1, reserve: -1, wave: -1, score: -1, slots: "" };
+  var hudCache = { hp: -1, ammo: -1, reserve: -1, wave: -1, score: -1, slots: "", combo: null, boss: -1 };
   function hud() {
     var p = G.player;
     if (reloadBtnEl) {
@@ -1384,6 +1495,30 @@
     if (p.score !== hudCache.score) { hudCache.score = p.score; scoreText.textContent = ar(p.score); }
     var key = p.weapon + "|" + p.owned.join(",") + "|" + p.ammo;
     if (key !== hudCache.slots) { hudCache.slots = key; renderSlots(); }
+    if (comboEl) {
+      var cTxt = G.fury > 0 ? "غضب · نار بلا تعبئة" : (G.combo >= 3 ? "x" + comboMult() + " · " + ar(G.combo) + " ورا بعض" : "");
+      if (cTxt !== hudCache.combo) {
+        hudCache.combo = cTxt;
+        comboEl.textContent = cTxt;
+        comboEl.classList.toggle("is-on", !!cTxt);
+        comboEl.classList.toggle("is-fury", G.fury > 0);
+      }
+    }
+    if (bossEl) {
+      var boss = null;
+      for (var bi = 0; bi < G.zombies.length; bi++) {
+        var bz = G.zombies[bi];
+        if (bz.kind === "boss" && !bz.dead) { boss = bz; break; }
+      }
+      if (boss) {
+        var frac = clamp(boss.hp / boss.maxHp, 0, 1);
+        if (frac !== hudCache.boss) { hudCache.boss = frac; bossFill.style.width = (frac * 100).toFixed(1) + "%"; }
+        if (!bossEl.classList.contains("is-on")) bossEl.classList.add("is-on");
+      } else if (hudCache.boss !== -1) {
+        hudCache.boss = -1;
+        bossEl.classList.remove("is-on");
+      }
+    }
   }
 
 
@@ -1426,9 +1561,11 @@
     G.running = true; G.over = false; G.reloading = 0; G.lastShot = 0;
     G.elapsed = 0; G.flowTimer = 0; G.emptyT = 0;
     G.paused = false; G.alive = 0; G.hordeT = 9; G.zone = ""; G.zoneT = 0;
+    G.combo = 0; G.comboT = 0; G.fury = 0; G.barrels = [];
     if (mapView) mapView.hidden = true;
     computeFlow(G.player.x, G.player.y);
     placeCrates(G.rnd);
+    placeBarrels(G.rnd);
     menu.hidden = true; overMenu.hidden = true;
     hud();
     msg("استعد…", 1600);
@@ -1490,10 +1627,16 @@
     if (boss) {
       var bs = findOpenSpot(Math.random, 17, G.player.x, G.player.y, 600) || findOpenSpot(Math.random, 10, G.player.x, G.player.y, 500);
       if (bs) spawnZombie("boss", bs);
-      msg("الموجة " + ar(n) + " — الزعيم طلع!", 2600);
+      msg("الزعيم طلع!", 2600);
       SFX.over();
     } else {
-      msg("الموجة " + ar(n) + " — " + ar(kinds.length) + " زومبي", 2200);
+      msg(ar(kinds.length) + " زومبي جايين", 2200);
+    }
+    waveBanner("الموجة " + ar(n));
+    // a couple of fresh barrels each wave, so the street keeps some bite
+    for (var nb = 0; nb < 2 && G.barrels.length < 30; nb++) {
+      var bspot = findOpenSpot(Math.random, 4, G.player.x, G.player.y, 200);
+      if (bspot) G.barrels.push({ x: bspot.x, y: bspot.y, hp: 30, gone: false });
     }
     var lootCount = 3 + Math.floor(Math.random() * 3) + Math.floor(n / 3);
     for (var j = 0; j < lootCount; j++) {
@@ -1573,18 +1716,23 @@
     var p = G.player;
     if (!G.running || G.over) return;
     var w = WEAPONS[p.weapon];
-    if (G.elapsed - G.lastShot < w.rate) return;
-    if (p.ammo <= 0) {
-      if (!G.emptyAt || G.elapsed - G.emptyAt > 0.9) {
-        G.emptyAt = G.elapsed;
-        SFX.dry();
-        msg("المخزن فاضي — بيعبّي…", 800);
+    var rate = G.fury > 0 ? w.rate * 0.55 : w.rate;
+    if (G.elapsed - G.lastShot < rate) return;
+    if (G.fury <= 0) {
+      if (p.ammo <= 0) {
+        if (!G.emptyAt || G.elapsed - G.emptyAt > 0.9) {
+          G.emptyAt = G.elapsed;
+          SFX.dry();
+          msg("المخزن فاضي — بيعبّي…", 800);
+        }
+        return;
       }
-      return;
+      p.ammo--;
+      p.mags[p.weapon] = p.ammo;
+    } else if (p.ammo <= 0) {
+      p.ammo = 1;   // fury feeds itself
     }
     G.lastShot = G.elapsed;
-    p.ammo--;
-    p.mags[p.weapon] = p.ammo;
     G.shake = Math.min(1, G.shake + (p.weapon === "shotgun" ? 0.95 : p.weapon === "rifle" ? 0.28 : 0.4));
     G.flash = 1;
     G.recoil = Math.min(1.4, G.recoil + (p.weapon === "shotgun" ? 1.2 : p.weapon === "rifle" ? 0.4 : 0.62));
@@ -1599,20 +1747,33 @@
     SFX.shell();
 
     var hitAny = false, killed = false;
+    var dmg = Math.round(w.dmg * (G.fury > 0 ? 1.3 : 1));
     var lock = G.onTarget && !G.onTarget.dead ? G.onTarget : null;
     for (var pellet = 0; pellet < w.pellets; pellet++) {
       var ang;
       if (pellet === 0 && lock) ang = Math.atan2(lock.y - p.y, lock.x - p.x);
       else ang = p.ang + (Math.random() - 0.5) * w.spread * 2;
       var z = castHit(ang, w.range);
+      // a barrel in front of the target takes the shot, and goes up
+      var zDist = z ? Math.hypot(z.x - p.x, z.y - p.y) : 1e9;
+      var bar = barrelAlong(ang, Math.min(w.range, zDist) - 0.05);
+      if (bar) {
+        bar.hp -= dmg * 1.6;
+        hitAny = true;
+        var bEnd = projectWorld(bar.x, bar.y, 0.7);
+        spawnParticles(bar.x, bar.y, 0.6, 5, "#ffb03a", 1.5, 2.1);
+        if (bEnd) fxTracer(mz.x, mz.y - 4, bEnd.x, bEnd.y, 1.2);
+        if (bar.hp <= 0) explode(bar);
+        continue;
+      }
       var endPt = null;
       if (z) {
-        z.hp -= w.dmg;
+        z.hp -= dmg;
         z.hurt = 0.2;
         hitAny = true;
         spawnParticles(z.x, z.y, 0.75, 8, "#b3261e", 1.9, 2.6);
         spawnParticles(z.x, z.y, 0.75, 4, "#7d140f", 1.3, 1.7);
-        addNum(z.x, z.y, 0.4, w.dmg, "#ffb4a8");
+        addNum(z.x, z.y, 0.4, dmg, "#ffb4a8");
         endPt = projectWorld(z.x, z.y, 0.9);
         if (z.hp <= 0) {
           z.dead = 0.0001;
@@ -1621,9 +1782,7 @@
           spawnParticles(z.x, z.y, 0.9, 8, "#5c0d0d", 2, 2.2);
           fxDecal(z.x, z.y, 0.02, 1.1 + Math.random() * 0.7, "rgba(88,10,10,.7)");
           p.kills++;
-          var pts = (ZDEF[z.kind] || ZDEF.walker).score;
-          p.score += pts;
-          addNum(z.x, z.y, 1.0, pts, "#8ef0c4");
+          addScore((ZDEF[z.kind] || ZDEF.walker).score, z.x, z.y, 1.0);
           if (Math.random() < 0.35) G.loot.push({ x: z.x, y: z.y, type: Math.random() < 0.7 ? "ammo" : "health" });
         }
       } else {
@@ -1641,6 +1800,89 @@
       setTimeout(function () { cross.classList.remove("is-hit"); }, 90);
       fxRing(W / 2, H / 2, 26);
       if (killed) SFX.kill(); else SFX.hit();
+    }
+    hud();
+  }
+
+  // ---------- combo, fury, explosions ----------
+  function comboMult() {
+    return 1 + Math.min(2, Math.floor(Math.max(0, G.combo) / 3) * 0.5);
+  }
+
+  function addScore(base, wx, wy, h) {
+    G.combo++;
+    G.comboT = 2.6;
+    var mult = comboMult();
+    var pts = Math.round(base * mult);
+    G.player.score += pts;
+    if (wx !== undefined) addNum(wx, wy, h || 0.9, pts, mult > 1 ? "#ffd34a" : "#8ef0c4");
+    if (G.combo >= 10 && G.fury <= 0) startFury();
+    hud();
+  }
+
+  function startFury() {
+    G.fury = 6.5;
+    G.combo = 0;
+    G.comboT = 0;
+    SFX.fury();
+    waveBanner("غضب");
+    hud();
+  }
+
+  function burnKill(z, hitX, hitY) {
+    var p = G.player;
+    z.dead = 0.0001;
+    spawnParticles(z.x, z.y, 0.6, 14, "#b3261e", 2.6, 2.9);
+    spawnParticles(z.x, z.y, 0.95, 8, "#5c0d0d", 2.1, 2.3);
+    fxDecal(z.x, z.y, 0.02, 1.1 + Math.random() * 0.7, "rgba(88,10,10,.7)");
+    p.kills++;
+    addScore(Math.round((ZDEF[z.kind] || ZDEF.walker).score * 1.5), z.x, z.y, 1.0);
+    if (Math.random() < 0.3) G.loot.push({ x: z.x, y: z.y, type: Math.random() < 0.7 ? "ammo" : "health" });
+  }
+
+  function explode(b) {
+    if (!b || b.gone) return;
+    if (G.barrels.indexOf(b) < 0) return;
+    b.gone = true;
+    var p = G.player;
+    SFX.boom();
+    G.shake = Math.min(1.2, G.shake + 1);
+    G.flash = Math.max(G.flash, 0.45);
+    spawnParticles(b.x, b.y, 0.8, 24, "#ffc247", 3.6, 4.4);
+    spawnParticles(b.x, b.y, 1.05, 16, "#ff5f1f", 2.8, 3.4);
+    spawnParticles(b.x, b.y, 0.45, 10, "#6b6b6b", 2.4, 2.8);
+    fxDecal(b.x, b.y, 0.02, 2.4, "rgba(18,12,8,.8)");
+    fxRing(W / 2, H / 2, 96);
+    var R = 5.2;
+    for (var i = 0; i < G.zombies.length; i++) {
+      var z = G.zombies[i];
+      if (z.dead) continue;
+      var d = Math.hypot(z.x - b.x, z.y - b.y);
+      if (d > R) continue;
+      var dmg = Math.round(320 * (1 - d / R) + 60);
+      z.hp -= dmg;
+      z.hurt = 0.26;
+      spawnParticles(z.x, z.y, 0.7, 8, "#b3261e", 2.2, 2.8);
+      addNum(z.x, z.y, 0.5, dmg, "#ffb4a8");
+      if (z.hp <= 0) burnKill(z);
+    }
+    // one barrel lights the next
+    for (var j = 0; j < G.barrels.length; j++) {
+      var ob = G.barrels[j];
+      if (ob.gone || ob === b) continue;
+      if (Math.hypot(ob.x - b.x, ob.y - b.y) < 3.4) {
+        (function (target) {
+          setTimeout(function () { explode(target); }, 120 + Math.random() * 140);
+        })(ob);
+      }
+    }
+    // standing next to it hurts him too
+    var pd = Math.hypot(p.x - b.x, p.y - b.y);
+    if (pd < R * 0.75) {
+      p.hp = Math.max(0, p.hp - Math.round(16 * (1 - pd / (R * 0.75)) + 4));
+      G.damage = 1;
+      bumpClass(zgEl && zgEl.querySelector(".zg-vignette"), "is-hit", 460);
+      if (p.hp <= 0) gameOver();
     }
     hud();
   }
@@ -1978,6 +2220,12 @@
   // sprite list reused every frame: no allocation, so no GC hitch
   var spritePool = [], spriteOrder = [], spriteCount = 0;
   function pushSprite(x, y, spr, scale, kind, ref, dead) {
+    // Do not spend a draw call on something behind the camera or so far away
+    // that it is a couple of pixels wide. On the big map most crates, barrels
+    // and loot are outside the view, and this is what pays for the new props.
+    var sdx = x - camView.px, sdy = y - camView.py;
+    if (sdx * camView.dirX + sdy * camView.dirY < -0.4) return;
+    if (sdx * sdx + sdy * sdy > 900) return;
     var o = spritePool[spriteCount];
     if (!o) { o = {}; spritePool[spriteCount] = o; }
     o.x = x; o.y = y; o.spr = spr; o.scale = scale; o.kind = kind; o.ref = ref; o.dead = dead; o.d = 0;
@@ -2056,6 +2304,11 @@
       var l = G.loot[j];
       pushSprite(l.x, l.y, LSPR[l.type], 0.34, "l", l, 0);
     }
+    for (j = 0; j < G.barrels.length; j++) {
+      var bo = G.barrels[j];
+      if (bo.gone) continue;
+      pushSprite(bo.x, bo.y, BARREL_SPR, 0.52, "b", bo, 0);
+    }
     spriteOrder.length = spriteCount;
     for (i = 0; i < spriteCount; i++) {
       var oi = spriteOrder[i];
@@ -2130,6 +2383,12 @@
     drawRings();
     drawLowHp();
 
+    if (G.fury > 0) {
+      if (!REDVIG) REDVIG = radialSprite(256, REDVIG_STOPS);
+      vctx.globalAlpha = 0.16 + 0.09 * Math.sin(G.elapsed * 9);
+      vctx.drawImage(REDVIG, 0, 0, W, H);
+      vctx.globalAlpha = 1;
+    }
     if (G.damage > 0.02) {
       if (!REDVIG) REDVIG = radialSprite(256, REDVIG_STOPS);
       vctx.globalAlpha = clamp(0.7 * G.damage, 0, 1);
@@ -2370,6 +2629,14 @@
     if (G.flowTimer <= 0) { G.flowTimer = 0.5; computeFlow(G.player.x, G.player.y); }
     updateZombies(dt);
     autoPickup();
+    if (G.comboT > 0) {
+      G.comboT -= dt;
+      if (G.comboT <= 0) { G.comboT = 0; G.combo = 0; hud(); }
+    }
+    if (G.fury > 0) {
+      G.fury = Math.max(0, G.fury - dt);
+      if (G.fury === 0) hud();
+    }
     G.shake = Math.max(0, G.shake - dt * 3.2);
     G.flash = Math.max(0, G.flash - dt * 9);
     G.damage = Math.max(0, G.damage - dt * 2.6);
@@ -2379,7 +2646,7 @@
     // mid-wave surges keep the street from ever going quiet
     G.hordeT -= dt;
     if (G.hordeT <= 0) {
-      G.hordeT = 13 + Math.random() * 9;
+      G.hordeT = 9 + Math.random() * 7;
       if (G.alive > 0 && G.alive < PERF.maxZombies * 0.8) spawnHorde();
     }
     // name of the district he is standing in, for the map header
@@ -2426,7 +2693,7 @@
     PERF.smokeCap = q.smokeCap;
     PERF.mapHz = q.mapHz;
     var sc = q.scale * (bias || 1);
-    if (Math.abs(sc - PERF.scale) > 0.02) {
+    if (Math.abs(sc - PERF.scale) > 0.07) {
       PERF.scale = sc;
       resize();
     }
@@ -2454,6 +2721,7 @@
     }
     if (cost >= 0 && cost < 200) perf.cost = perf.cost ? (perf.cost * 0.88 + cost * 0.12) : cost;
     perf.cooldown -= raw;
+    if (perf.upHold > 0) perf.upHold -= raw;
     if (perf.cooldown > 0) return;
     // What the frame really costs us, against the time the display gives us.
     var budget = clamp(perf.refresh, 6.9, 16.7);
@@ -2472,15 +2740,27 @@
         perf.bias = Math.max(0.52, perf.bias - (deep ? 0.32 : 0.16));
         setQuality(0, perf.bias);
       }
-      perf.cooldown = 700;
-    } else if (fast) {
+      perf.cooldown = 900;
+      // After a downgrade, sit still for a while: climbing back too soon is
+      // what made the quality (and the screen) flip back and forth.
+      perf.upHold = 6500;
+    } else if (fast && !(perf.upHold > 0)) {
       if (perf.bias < 0.99) { perf.bias = Math.min(1, perf.bias + 0.16); setQuality(PERF.level, perf.bias); }
       else if (PERF.level < 2) { setQuality(PERF.level + 1, 1); }
-      perf.cooldown = 1800;
+      perf.cooldown = 2400;
     }
   }
 
   function loop(ts) {
+    // One bad frame must never stop the game: the loop keeps asking for the
+    // next frame whatever happened inside this one.
+    try { frame(ts); } catch (e) {
+      if (!G.frameErr) { G.frameErr = 1; try { console.error("[zg frame]", e); } catch (e2) {} }
+    }
+    requestAnimationFrame(loop);
+  }
+
+  function frame(ts) {
     var raw = last ? (ts - last) : 16.7;
     if (raw < 0) raw = 0;
     var dt = last ? Math.min(0.05, raw / 1000) : 0.016;
@@ -2492,7 +2772,6 @@
       drawMinimap();
     }
     tunePerf(raw, performance.now() - t1);
-    requestAnimationFrame(loop);
   }
 
 
@@ -2617,7 +2896,22 @@
   window.addEventListener("blur", function () { press = null; endAim(); });
   function isLandscape() { return window.innerWidth > window.innerHeight; }
   var rotateDismissed = false;
-  function showRotate(on) { if (rotateEl) rotateEl.hidden = !on; }
+  function showRotate(on) {
+    if (!rotateEl) return;
+    rotateEl.hidden = false;
+    rotateEl.classList.toggle("is-on", !!on);
+  }
+  // A resize fires while the browser chrome slides and while the phone turns.
+  // Checking the shape of the screen at that instant is what flashed the black
+  // "لفّ الموبايل" sheet over a running game, so wait until it stops moving.
+  var rotateTimer = 0;
+  function checkRotate(delay) {
+    clearTimeout(rotateTimer);
+    rotateTimer = setTimeout(function () {
+      if (rotateDismissed) { showRotate(false); return; }
+      showRotate(window.innerHeight > window.innerWidth * 1.06);
+    }, delay || 450);
+  }
   function goLandscape() {
     var el = document.documentElement;
     var lock = function () {
@@ -2638,10 +2932,10 @@
     setTimeout(function () { if (!rotateDismissed) showRotate(!isLandscape()); }, 700);
   }
   if (rotateSkip) rotateSkip.addEventListener("click", function () { rotateDismissed = true; showRotate(false); });
-  window.addEventListener("orientationchange", function () { setTimeout(function () { showRotate(!isLandscape()); }, 250); });
-  window.addEventListener("resize", function () { if (G.running && !G.over && !rotateDismissed) showRotate(!isLandscape()); });
+  window.addEventListener("orientationchange", function () { checkRotate(520); });
+  window.addEventListener("resize", function () { if (!rotateDismissed) checkRotate(450); });
 
-  if (!isLandscape()) setTimeout(function () { if (!rotateDismissed) showRotate(true); }, 60);
+  if (!isLandscape()) setTimeout(function () { if (!rotateDismissed) checkRotate(200); }, 60);
   document.addEventListener("pointerdown", function once() {
     document.removeEventListener("pointerdown", once);
     if (!isLandscape()) goLandscape();
@@ -2698,6 +2992,23 @@
   resize();
   requestAnimationFrame(loop);
   hud();
+
+  // The screen can be wiped by things outside the game: the browser going
+  // fullscreen, the app coming back from the background, the phone rotating,
+  // or the canvas losing its backing store under memory pressure. Whatever did
+  // it, the last frame goes straight back on the screen.
+  function repaintNow() {
+    if (G.running && !G.paused && !G.over) { render(); drawMinimap(); }
+  }
+  ["fullscreenchange", "webkitfullscreenchange", "orientationchange", "pageshow", "resume", "focus"].forEach(function (ev) {
+    window.addEventListener(ev, function () { setTimeout(repaintNow, 0); });
+  });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) setTimeout(repaintNow, 0); });
+  view.addEventListener("contextlost", function (e) { if (e.preventDefault) e.preventDefault(); });
+  view.addEventListener("contextrestored", function () {
+    vctx = view.getContext("2d", { alpha: false });
+    repaintNow();
+  });
 
   if (location.hash === "#touchtest") {
     setTimeout(function () {
@@ -2797,7 +3108,9 @@
     G: G, start: startGame, step: step, shoot: shoot, spawnZombie: spawnZombie, map: map, solid: solid,
     SFX: SFX, FX: FX, drawGun: drawGun, projectWorld: projectWorld, castHit: castHit,
     pickup: pickup, reload: reload, render: render, crates: function () { return G.crates; },
-    openCrate: openCrate, nearestCrate: nearestCrate, landscape: goLandscape, interiors: interiors
+    openCrate: openCrate, nearestCrate: nearestCrate, landscape: goLandscape, interiors: interiors,
+    barrels: function () { return G.barrels; }, explode: explode, addScore: addScore, comboMult: comboMult,
+    view: view, resize: resize, repaintSync: repaintSync, size: function () { return { W: W, H: H }; }
   };
 
   function debugCrate(open) {

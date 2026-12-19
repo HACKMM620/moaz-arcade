@@ -12,10 +12,13 @@ body.zg-body {
 }
 .zg { position: fixed; inset: 0; direction: rtl; overflow: hidden; touch-action: none; }
 .zg * { touch-action: none; -webkit-user-select: none; user-select: none; }
-#view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+#view {
+  position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+  touch-action: none; background: #0a1017;
+}
 .zg-vignette {
   position: absolute; inset: 0; pointer-events: none;
-  background: radial-gradient(120% 90% at 50% 50%, rgba(0,0,0,0) 40%, rgba(0,0,0,.55) 100%);
+  background: radial-gradient(125% 95% at 50% 50%, rgba(0,0,0,0) 46%, rgba(0,0,0,.44) 100%);
 }
 .zg-hud {
   position: absolute; inset: 0; pointer-events: none;
@@ -108,26 +111,33 @@ body.zg-body {
 }
 @media (max-width: 480px) {
   .zg-btns { flex-direction: column; align-items: flex-end; gap: 8px; }
-  .zg-stick { width: 104px; height: 104px; }
-  .zg-knob { width: 46px; height: 46px; margin: -23px 0 0 -23px; }
+  .zg-stick { width: 136px; height: 136px; }
+  .zg-knob { width: 62px; height: 62px; margin: -31px 0 0 -31px; }
 }
 @media (max-height: 420px) {
   .zg-btns { flex-direction: row; }
-  .zg-stick { width: 96px; height: 96px; }
-  .zg-btn-reload, .zg-btn-use { height: 54px; min-width: 74px; font-size: 13px; }
-  .zg-aimhint { bottom: calc(max(10px, env(safe-area-inset-bottom)) + 62px); font-size: 11px; }
+  .zg-stick { width: 128px; height: 128px; }
+  .zg-knob { width: 58px; height: 58px; margin: -29px 0 0 -29px; }
+  .zg-btn-reload, .zg-btn-use { height: 66px; min-width: 92px; font-size: 14px; }
+  .zg-aimhint { bottom: calc(max(10px, env(safe-area-inset-bottom)) + 74px); font-size: 11px; }
 }
 .zg-stick {
   pointer-events: auto;
-  width: 116px; height: 116px; border-radius: 50%;
-  background: radial-gradient(circle at 50% 50%, rgba(255,255,255,.1), rgba(255,255,255,.03));
-  border: 1px solid rgba(255,255,255,.12);
+  width: 148px; height: 148px; border-radius: 50%;
+  background: radial-gradient(circle at 50% 50%, rgba(255,255,255,.14), rgba(255,255,255,.05));
+  border: 1px solid rgba(255,255,255,.2);
+  box-shadow: inset 0 0 18px rgba(0,0,0,.35);
   position: relative; touch-action: none;
 }
+/* a ring of extra touch around the stick: the thumb rarely lands dead centre */
+.zg-stick::after {
+  content: ""; position: absolute; inset: -20px; border-radius: 50%;
+}
 .zg-knob {
-  position: absolute; left: 50%; top: 50%; width: 52px; height: 52px;
-  margin: -26px 0 0 -26px; border-radius: 50%;
-  background: rgba(255,255,255,.28); border: 1px solid rgba(255,255,255,.4);
+  position: absolute; left: 50%; top: 50%; width: 68px; height: 68px;
+  margin: -34px 0 0 -34px; border-radius: 50%;
+  background: rgba(255,255,255,.32); border: 1px solid rgba(255,255,255,.5);
+  box-shadow: 0 2px 10px rgba(0,0,0,.35);
   transition: transform .06s linear;
 }
 .zg-btns { pointer-events: auto; display: flex; align-items: flex-end; gap: 10px; }
@@ -141,8 +151,8 @@ body.zg-body {
 }
 .zg-btn:active { background: rgba(255,255,255,.18); }
 .zg-btn-reload, .zg-btn-use {
-  height: 64px; min-width: 84px; border-radius: 20px; font-size: 14px;
-  padding: 0 16px; font-weight: 600;
+  height: 74px; min-width: 100px; border-radius: 22px; font-size: 15px;
+  padding: 0 18px; font-weight: 700;
 }
 .zg-btn-reload {
   background: rgba(28,138,104,.82); border-color: rgba(55,208,160,.6);
@@ -189,7 +199,10 @@ body.zg-body {
   padding: 24px; text-align: center; direction: rtl;
   background: rgba(3,6,10,.95);
   backdrop-filter: blur(6px);
+  opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity .22s ease, visibility .22s ease;
 }
+.zg-rotate.is-on { opacity: 1; visibility: visible; pointer-events: auto; }
 .zg-rotate[hidden] { display: none; }
 .zg-rotate-box { display: flex; flex-direction: column; align-items: center; gap: 12px; max-width: 320px; }
 .zg-phone {
@@ -229,7 +242,7 @@ body.zg-body {
   margin: 0 auto 2px; direction: rtl;
 }
 .zg-slot {
-  position: relative; width: 58px; height: 54px; border-radius: 16px;
+  position: relative; width: 64px; height: 58px; border-radius: 16px;
   border: 1px solid rgba(255,255,255,.14); background: rgba(10,16,24,.7);
   color: #eef3f8; font: inherit; display: grid; place-items: center;
   transition: transform .16s ease, box-shadow .2s ease, border-color .2s ease;
@@ -270,11 +283,11 @@ body.zg-body {
 @keyframes zgHit { 0% { box-shadow: inset 0 0 120px 40px rgba(190,20,10,.75); } 100% { box-shadow: inset 0 0 120px 40px rgba(190,20,10,0); } }
 
 @media (max-width: 480px) {
-  .zg-slot { width: 50px; height: 48px; border-radius: 14px; }
+  .zg-slot { width: 56px; height: 52px; border-radius: 14px; }
   .zg-slots { gap: 6px; }
 }
 @media (max-height: 420px) {
-  .zg-slot { width: 52px; height: 46px; }
+  .zg-slot { width: 58px; height: 52px; }
 }
 
 /* ---------- area map: minimap button + full city map ---------- */
@@ -333,4 +346,55 @@ body.zg-body {
   .zg-maplegend { flex-direction: column; align-items: flex-start; gap: 5px; }
   .zg-mapnote { display: none; }
   .zg-mapclose { min-height: 40px; font-size: 13px; }
+}
+
+/* ---------- action HUD: combo, boss bar, wave banner ---------- */
+.zg-combo {
+  position: absolute; left: 50%; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 92px);
+  transform: translate(-50%, 6px);
+  padding: 5px 12px; border-radius: 999px;
+  background: rgba(10,16,24,.72); border: 1px solid rgba(255,211,74,.5);
+  color: #ffd34a; font-size: 13px; font-weight: 700; white-space: nowrap;
+  pointer-events: none; opacity: 0; transition: opacity .18s ease, transform .18s ease;
+}
+.zg-combo.is-on { opacity: 1; transform: translate(-50%, 0); }
+.zg-combo.is-fury {
+  color: #0a0f16; background: linear-gradient(180deg, #ffd34a, #ff8a3c);
+  border-color: #ffe9a8; box-shadow: 0 0 18px rgba(255,150,60,.6);
+  animation: zgFuryBeat .5s ease-in-out infinite alternate;
+}
+@keyframes zgFuryBeat { 0% { transform: translate(-50%, 0) scale(1); } 100% { transform: translate(-50%, 0) scale(1.06); } }
+
+.zg-boss {
+  position: absolute; left: 50%; top: calc(max(8px, env(safe-area-inset-top)) + 50px);
+  transform: translate(-50%, -8px);
+  width: min(42%, 300px); display: flex; flex-direction: column; gap: 3px;
+  pointer-events: none; opacity: 0; transition: opacity .25s ease, transform .25s ease;
+}
+.zg-boss.is-on { opacity: 1; transform: translate(-50%, 0); }
+.zg-boss-t { font-size: 11px; letter-spacing: .1em; color: #ff8f7a; text-align: center; }
+.zg-boss-track {
+  display: block; height: 9px; width: 100%; border-radius: 999px;
+  background: rgba(255,255,255,.12); border: 1px solid rgba(255,90,74,.5);
+  overflow: hidden; direction: ltr;
+}
+.zg-boss-track i {
+  display: block; height: 100%; width: 100%;
+  background: linear-gradient(90deg, #ff3b2f, #ff8a3c);
+  transition: width .12s linear;
+}
+
+.zg-banner {
+  position: absolute; left: 50%; top: 38%;
+  transform: translate(-50%, -50%) scale(.7);
+  font-size: clamp(24px, 6vw, 46px); font-weight: 800; letter-spacing: .02em;
+  color: #fff; text-shadow: 0 0 24px rgba(255,90,60,.9), 0 6px 20px rgba(0,0,0,.7);
+  pointer-events: none; opacity: 0; white-space: nowrap;
+}
+.zg-banner.is-on { animation: zgBanner 1.7s ease-out forwards; }
+@keyframes zgBanner {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(.6); }
+  18% { opacity: 1; transform: translate(-50%, -50%) scale(1.06); }
+  70% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.12); }
 }
