@@ -1265,9 +1265,14 @@
     if (st.winner) {
       var txt = st.winner === "winker" ? "الغماز كسب 🔪" : st.winner === "aborted" ? "اللعبة اتوقفت" : "كشفتم الغماز 👏";
       var extra = st.winner === "others" && st.accBy ? "اللي كشفه: " + esc(ctx.name(st.accBy)) : "";
-      return '<div class="wk-over"><b>' + txt + "</b><span>" + extra + "</span>" +
-        (ctx.isHost ? '<button class="on-btn on-btn-primary" data-wk="again">دور جديد</button>'
-                    : '<span class="wk-hint">المضيف هيبدأ دور جديد</span>') + "</div>";
+      // آخر الدور: المضيف بيلعب نفس اللعبة تاني أو يختار لعبة تانية.
+      var over = ctx.isHost
+        ? '<div class="wk-row3">' +
+            '<button data-wk="again">العب تاني</button>' +
+            '<button data-wk="pickgame" class="wk-second">اختار لعبة</button>' +
+          "</div>"
+        : '<span class="wk-hint">استنى المضيف: يلعب تاني أو يختار لعبة تانية</span>';
+      return '<div class="wk-over"><b>' + txt + "</b><span>" + extra + "</span>" + over + "</div>";
     }
     if (st.phase === "pick") {
       if (me.picked) {
@@ -1395,6 +1400,7 @@
       if (act === "accuse") { ctx.send({ a: "accuse", to: el.getAttribute("data-id") }); return; }
       if (act === "pass") { ctx.send({ a: "pass" }); return; }
       if (act === "again") { if (ctx.restart) ctx.restart(); return; }
+      if (act === "pickgame") { if (ctx.pickGame) ctx.pickGame(); return; }
       if (act === "peek") {
         if (WK.scene) WK.scene.duck = !WK.scene.duck;
         el.classList.toggle("is-on", !!(WK.scene && WK.scene.duck));

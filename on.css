@@ -132,6 +132,9 @@ body.on-body {
 /* ضربات الجزاء أونلاين: نفس ستايل الأوفلاين (pk-*) من main.css */
 .pk-curve[disabled] { opacity: .35; }
 .pk-stage #penFlash { position: absolute; inset: 0; pointer-events: none; }
+/* شاشة آخر الماتش فيها زراير (العب تاني / اختار لعبة) — الوميض بتاع الجون
+   مش بياخد لمس، لكن الشاشة دي لازم تاخده، وإلا الزراير مابتدوسش خالص. */
+.pk-stage #penFlash.pk-final { pointer-events: auto; }
 
 /* اختيار ناحية الحارس: تلات زراير كبار تحت الملعب، شمال / النص / يمين */
 .pk-zones { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; direction: ltr; }

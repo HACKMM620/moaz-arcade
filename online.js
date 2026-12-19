@@ -1165,6 +1165,15 @@
     pushRoom(true);   // host enters the game with everyone else, no wait
   }
 
+  // «العب تاني»: نفس اللعبة من الأول على طول، من غير رجوع لغرفة الانتظار.
+  function playAgain() {
+    if (!app.isHost || !app.room) return;
+    var game = app.room.game;
+    if (!game) return restart();
+    penClearTimers();
+    startGame(game);
+  }
+
   function restart() {
     if (!app.isHost) return;
     penClearTimers();
@@ -1211,6 +1220,16 @@
     if (z === "left") return { x: -PEN.diveX, y: PEN.diveY };
     if (z === "right") return { x: PEN.diveX, y: PEN.diveY };
     return { x: 0, y: 1.02 };
+  }
+  /* فين الحارس بيرتمي. لو اختار الناحية الصح والكورة جاية في الجون، بيروح
+     على الكورة نفسها — مش على نص الناحية — عشان اللي بيسدد يشوفه وصلها
+     فعلاً بدل ما الكورة تعدي من جنبه وهو رمى نفسه بعيد. */
+  function penDiveSpot(kick, zone) {
+    var half = PEN.goalW / 2;
+    var onTarget = Math.abs(kick.ax) <= half - 0.02 && kick.ay <= PEN.goalH - 0.02 && kick.ay >= 0.02;
+    if (!onTarget || penZoneOf(kick.ax) !== zone) return penSpot(zone);
+    // +0.12 عشان إيد الحارس اللي بتترسم تحت مكانه بتبقى على الكورة بالظبط
+    return { x: kick.ax, y: Math.max(0.35, Math.min(2.3, kick.ay + 0.12)) };
   }
   function penInit(ids) {
     var order = shuffle(ids.slice());
@@ -1279,7 +1298,7 @@
     if (!g.keeperPick) {
       g.keeperPick = { zone: ["left", "center", "right"][Math.floor(Math.random() * 3)], at: Date.now(), auto: true };
     }
-    var spot = penSpot(g.keeperPick.zone);
+    var spot = penDiveSpot(g.kick, g.keeperPick.zone);
     g.phase = "fly";
     g.dive = { zone: g.keeperPick.zone, x: spot.x, y: spot.y, at: Date.now() };
     penClearTimers();
@@ -1294,7 +1313,7 @@
     var zone = penZoneOf(penNum(msg.x, -3.5, 3.5, 0));
     if (g.phase === "aim") return penPick(pid, { zone: zone });
     if (g.phase !== "fly" || !g.keeperPick || !g.keeperPick.auto) return;
-    var spot = penSpot(zone);
+    var spot = g.kick ? penDiveSpot(g.kick, zone) : penSpot(zone);
     g.keeperPick = { zone: zone, at: Date.now() };
     g.dive = { zone: zone, x: spot.x, y: spot.y, at: Date.now() };
     pushRoom(true);
@@ -1305,7 +1324,7 @@
     var g = app.g;
     if (!g || g.phase !== "fly" || !g.kick) return;
     var pick = g.keeperPick || { zone: "center" };
-    var spot = penSpot(pick.zone);
+    var spot = penDiveSpot(g.kick, pick.zone);
     var ax = g.kick.ax, ay = g.kick.ay;
     var half = PEN.goalW / 2;
     var onTarget = Math.abs(ax) <= half - 0.02 && ay <= PEN.goalH - 0.02 && ay >= 0.02;
@@ -1493,7 +1512,8 @@
         if (!app.isHost || !app.g) return;
         window.Wink.action(app.g, app.meId, { a: "again" });
         pushRoom(true);
-      }
+      },
+      pickGame: function () { restart(); }
     });
   }
   if (window.Wink) window.Wink._setRefresh(function () {
@@ -1594,7 +1614,7 @@
       '<div class="on-card"><h2>اللاعبين (' + count + ')</h2><div class="on-players">' + players + "</div></div>" +
       '<div class="on-card"><h2>اللعبة</h2><div class="on-games">' + games + "</div>" +
         '<button class="on-btn on-btn-primary" data-act="start"' + (app.isHost && room.game ? "" : " disabled") + ">ابدأ</button>" +
-        '<p class="on-note">' + (app.isHost ? "اختار اللعبة واضغط ابدأ لما الكل يدخل." : "المضيف هو اللي بيختار ويبدأ.") + "</p>" +
+        '<p class="on-note">' + (app.isHost ? "دوس على اللعبة وهتبدأ على طول — ولو ناقص لاعبين هيقوللك كام." : "المضيف هو اللي بيختار ويبدأ.") + "</p>" +
       "</div>" +
       chatBlock();
   }
@@ -1763,9 +1783,12 @@
     var html = '<p class="pk-final-kicker">خلصت الجولات</p>' +
       '<p class="pk-final-line">' + line + "</p>";
     if (app.isHost) {
-      html += '<div class="pk-final-actions"><button type="button" class="pk-btn pk-btn-primary" data-act="again">لعبة تانية</button></div>';
+      html += '<div class="pk-final-actions">' +
+        '<button type="button" class="pk-btn pk-btn-primary" data-act="again">العب تاني</button>' +
+        '<button type="button" class="pk-btn" data-act="pickgame">اختار لعبة</button>' +
+        '</div>';
     } else {
-      html += '<p class="pk-final-kicker">استنى المضيف يبدأ تاني.</p>';
+      html += '<p class="pk-final-kicker">استنى المضيف: يلعب تاني أو يختار لعبة تانية.</p>';
     }
     return html;
   }
@@ -1868,7 +1891,12 @@
     if (st.status) {
       html += '<div class="on-result is-goal">' +
         (st.status.result === "checkmate" ? "كش مات — " + (st.status.winner === "w" ? "الأبيض" : "الأسود") + " كسب" : st.status.result === "stalemate" ? "تعادل — مفيش نقلات" : st.status.result === "aborted" ? "اللعبة اتوقفت — اللاعب التاني خرج" : "تعادل") + "</div>";
-      if (app.isHost) html += '<button class="on-btn on-btn-primary" data-act="again">لعبة تانية</button>';
+      if (app.isHost) {
+        html += '<div class="on-row"><button class="on-btn on-btn-primary" data-act="again">العب تاني</button>' +
+          '<button class="on-btn" data-act="pickgame">اختار لعبة</button></div>';
+      } else {
+        html += '<p class="on-center on-note">استنى المضيف: يلعب تاني أو يختار لعبة تانية.</p>';
+      }
     }
     var GLYPH = { K: "♚", Q: "♛", R: "♜", B: "♝", N: "♞", P: "♟" };
     var boardHtml = '<div class="on-board" id="board">';
@@ -1909,7 +1937,12 @@
     }
     if (st.winner) {
       html += '<div class="on-result is-goal">' + (st.winner === "killers" ? "القاتل كسب" : "المدنيين كسبوا") + "</div>";
-      if (app.isHost) html += '<button class="on-btn on-btn-primary" data-act="again">لعبة تانية</button>';
+      if (app.isHost) {
+        html += '<div class="on-row"><button class="on-btn on-btn-primary" data-act="again">العب تاني</button>' +
+          '<button class="on-btn" data-act="pickgame">اختار لعبة</button></div>';
+      } else {
+        html += '<p class="on-center on-note">استنى المضيف: يلعب تاني أو يختار لعبة تانية.</p>';
+      }
     } else if (st.phase === "night") {
       if (me.role === "killer" && me.alive) {
         html += '<p class="on-center on-note">اختار ضحيتك الليلة.</p><div class="on-targets">';
@@ -1967,9 +2000,19 @@
     if (act === "join") return joinRoom(draft("codeInput", ""));
     if (act === "copycode") return copyText(app.room.code, "الكود اتنسخ");
     if (act === "copylink") return copyText(location.origin + location.pathname + "#room=" + app.room.code, "اللينك اتنسخ");
-    if (act === "pick") { if (app.isHost) { app.room.game = val; pushRoom(); } return; }
+    // دوس على اللعبة في غرفة الانتظار = تبدأ على طول. الأول كان بيختارها بس
+    // ويسيبها معلّقة على زرار «ابدأ»، والناس كانت بتدوس على اللعبة وتستنى
+    // ومفيش حاجة بتحصل.
+    if (act === "pick") {
+      if (!app.isHost || !app.room) return;
+      app.room.game = val;
+      pushRoom();
+      startGame(val);
+      return;
+    }
     if (act === "start") return startGame(app.room.game);
-    if (act === "again") return restart();
+    if (act === "again") return playAgain();
+    if (act === "pickgame") return restart();
     if (act === "home") return leaveRoom();
     if (act === "zone") return penSendZone(val);
     if (act === "curve") {
