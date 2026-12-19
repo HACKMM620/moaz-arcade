@@ -1060,6 +1060,9 @@
   }
   function checkEnd(g) {
     if (g.winner) return;
+    /* لو لسه فيه واحد مطلوب منه يقول مين غمزله، الدور مايخلصش قبل ما
+       يجاوب — عشان آخر واحد ينزّل ورقته يلاقي فرصته في الاتهام. */
+    if (g.acc) return;
     if (g.winker && alive(g).length === 0) {
       g.winner = "winker";
       g.phase = "over";
@@ -1170,6 +1173,7 @@
       if (!g.acc || g.acc.by !== pid) return false;
       g.acc = null;
       log(g, nameOf(g, pid) + " عدّى الاتهام.");
+      checkEnd(g);
       return true;
     }
     return false;
