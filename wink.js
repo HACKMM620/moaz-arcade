@@ -567,8 +567,8 @@
         /* الخبطة بالإيد من تحت الطربيزة لتحتها: الإيد بتنزل من حرف
            الطربيزة وتتحرك تحت السطح ناحية اللي قاعد جنبه، وما بتطلعش
            فوق السطح خالص. */
-        var dip = clamp(ease / 0.26, 0, 1);
-        var slide = clamp((ease - 0.16) / 0.84, 0, 1);
+        var dip = clamp(ease, 0, 1);
+        var slide = clamp((ease - 0.40) / 0.60, 0, 1);
         var underMe = this.seatPos(k, 0.64, 0.60);
         var underTo = this.seatPos(an.to, 0.44, 0.575);
         var deep = lerp3(
