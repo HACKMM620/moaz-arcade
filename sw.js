@@ -2,7 +2,7 @@
    pages still open when the network drops. The build stamp below is bumped with
    every deploy; files that carry a ?v= stamp are cached by their exact URL, so a
    new build is a new URL and never served from an old cache entry. */
-var BUILD = "2026.12.19-1225";
+var BUILD = "2026.12.19-1235";
 var CACHE = "lamh-" + BUILD;
 var SCOPE = new URL("./", self.location.href).pathname;
 
